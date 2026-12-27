@@ -1,0 +1,58 @@
+1) Different colour grass/types of face for:
+	a) basic
+	b) springs, motors, crystal, chain
+	c) ladder
+	d) confuser, blinder
+	e) starfish
+	f) megaboss
+	
+Crystal monster surrounded by crystal walls
+
+Areas of completely impenetrable walls - have to ladder over. These surround megaboss zone
+
+Lot of impenetrable/crystal also around ladder zonesw
+
+Megaboss = 
+
+KKKKKKKK
+XXnnnXXX
+XXnnnXXX
+XHnnnXXX
+XXXXXXXX
+
+X = impenetrable
+n = normal wall
+H = heart
++ lots of springs/motors/fans etc.
+Fire inhabiters have a special piece - a KEY (k) near to their hearts. Keys are need to unlock K pieces
+
+Notes from video = 
+Different controls - highlight vertical/horizontal lines to move. Stop on line yo
+left/right click to add/delete blocks
+Make broken blocks more obvious - at least in edit mode! Maybe on hover over. Or maybe do allow you to remove broken blocks?
+Short press key moves, second press = continuous movement??
+downtime to edit?
+"You attached a fan but you're too heavy for it to make a difference"
+More knives/ less blocks per enemy
+Increase knife strength
+
+Geoffrey - not very good
+Zeus - big and angry
+Kineticus - Mixture of rage and thing with wheels
+Kineticus Springlus - SPROING!
+The Chainmaster - ties it all together
+The Lad - likes ladders
+Eyeball Joe - has two eyeballs but wants even more
+Scrambled eggs - You won't know if you're coming or going
+Crystal Kate - Pretty but tough
+BIG - BIG
+Spider
+The Edge Beast
+
+---------------------------------------
+Technical = 
+Flying off animation (test + make properly fly off yo)
+Make sure when recreate also recreates damage angle
+"PointX" takes into account distance/direction from heart
+CHECK - if I move back into already visited arena does monster counter reset?
+
