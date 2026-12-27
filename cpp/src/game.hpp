@@ -80,6 +80,37 @@ struct Game {
     // Blocks kept alive but no longer used (references may still exist elsewhere).
     std::deque<Block*> garbage;
 
+    // Record of a motor or spring arm slide, for graphical versions (the terminal ignores it).
+    struct ArmSlide {
+        Robot* owner = nullptr;
+        int dx = 0, dy = 0;            // slide direction
+        int steps = 0;                 // squares the arm reached at the far point
+        std::vector<Block*> blocks;    // blocks that moved
+        std::vector<int> homeX, homeY; // robot-grid cell of each block
+        long long seq = 0;             // unique id of this slide
+    };
+    std::vector<ArmSlide> armSlides; // slides since the last tick (a front end may clear it)
+    long long armSlideSeq = 0;
+
+    // Record of a robot turn, for graphical versions (the terminal ignores it).
+    struct TurnAnim {
+        Robot* owner = nullptr;
+        int rotation = 0; // +1 clockwise, -1 anticlockwise
+        bool ok = true;   // false: no room to turn, the robot turns part way and back
+        long long seq = 0; // unique id of this turn
+    };
+    std::vector<TurnAnim> turnAnims; // turns since the last tick (a front end may clear it)
+    long long turnSeq = 0;
+
+    // Record that the player came down the stairs into a new arena, for graphical versions
+    // (the terminal ignores it). x/y are the center of the stairs the player came out of, in cells.
+    struct StairArrival {
+        float x = 0.0f, y = 0.0f;
+        long long seq = 0;
+    };
+    StairArrival stairArrival;
+    long long stairSeq = 0;
+
     Game();
     void newGame(const GameOptions& opt);
 

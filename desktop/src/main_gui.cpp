@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace fr;
 
@@ -132,43 +133,204 @@ int main(int argc, char** argv) {
     double acc = 0.0;
     double last = GetTime();
 
+    // Smooth drawing between ticks: robot positions slide from the old cell to the new cell, and
+    // motor or spring arms slide out and back during one tick.
+    AnimState anim;
+    struct ArmTrack {
+        AnimState::Arm arm;
+        int steps = 0;
+        double t = 0.0; // seconds since the slide started
+    };
+    std::vector<ArmTrack> arms;
+    long long lastArmSeq = game.armSlideSeq;
+    auto takeArmSlides = [&]() {
+        for (const Game::ArmSlide& s : game.armSlides) {
+            if (s.seq <= lastArmSeq) continue;
+            lastArmSeq = s.seq;
+            ArmTrack at;
+            at.arm.owner = s.owner;
+            at.arm.dx = s.dx;
+            at.arm.dy = s.dy;
+            at.arm.blocks.assign(s.blocks.begin(), s.blocks.end());
+            at.arm.homeX = s.homeX;
+            at.arm.homeY = s.homeY;
+            at.steps = s.steps;
+            arms.push_back(std::move(at));
+        }
+        game.armSlides.clear();
+    };
+    std::vector<AnimState::Turn> turns; // turns that are playing (robot turn, then face spin back)
+    long long lastTurnSeq = game.turnSeq;
+
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
 
+        // Keys do nothing while the player goes down the stairs.
         int key = 0;
-        while ((key = GetKeyPressed()) != 0) applyKey(game, key);
+        while ((key = GetKeyPressed()) != 0)
+            if (!anim.stair.owner) applyKey(game, key);
         // A held move or turn key repeats at the OS key-repeat rate.
         static const int repeatKeys[] = {KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
                                          KEY_Q, KEY_E};
-        for (int k : repeatKeys)
-            if (IsKeyPressedRepeat(k)) applyKey(game, k);
+        if (!anim.stair.owner)
+            for (int k : repeatKeys)
+                if (IsKeyPressedRepeat(k)) applyKey(game, k);
+        takeArmSlides(); // a player fire starts an arm slide now (not inside a tick)
 
         double now = GetTime();
         float dt = (float)(now - last);
         last = now;
         if (dt > 0.25f) dt = 0.25f;
 
-        if (!game.paused) {
+        // Stairs: the player spins into the old stairs and shrinks, like the browser game. Then the
+        // arena changes and the player spins back out of the new stairs. Ticks wait for the end.
+        if (!anim.stair.owner && !game.paused && game.willGoDownStairs && game.player.stairsHere &&
+            game.player.alive && !game.player.dead) {
+            const Stair& s = *game.player.stairsHere;
+            float inv = 1.0f - anim.alpha;
+            anim.stair.owner = &game.player;
+            anim.stair.phase = 0;
+            anim.stair.t = 0.0f;
+            // Start from the drawn heart center, so a robot that is still sliding does not jump.
+            anim.stair.fromX = (game.player.myX + game.player.heartX + 0.5f + anim.playerFromDx * inv) * TILE;
+            anim.stair.fromY = (game.player.myY + game.player.heartY + 0.5f + anim.playerFromDy * inv) * TILE;
+            anim.stair.toX = (s.x + 1) * TILE;
+            anim.stair.toY = (s.y + 1) * TILE;
+            turns.erase(std::remove_if(turns.begin(), turns.end(),
+                                       [&](const AnimState::Turn& t) { return t.owner == &game.player; }),
+                        turns.end());
+        }
+        if (anim.stair.owner && !game.paused) {
+            anim.stair.t += dt;
+            if (anim.stair.t >= anim.stair.duration) {
+                if (anim.stair.phase == 0) {
+                    long long seqBefore = game.stairSeq;
+                    game.descendStairs();
+                    if (game.stairSeq != seqBefore) {
+                        anim.stair.phase = 1;
+                        anim.stair.t = 0.0f;
+                        anim.stair.fromX = game.stairArrival.x * TILE;
+                        anim.stair.fromY = game.stairArrival.y * TILE;
+                        anim.stair.toX = (game.player.myX + game.player.heartX + 0.5f) * TILE;
+                        anim.stair.toY = (game.player.myY + game.player.heartY + 0.5f) * TILE;
+                        camInit = false; // the view jumps with the player to the new arena
+                    } else {
+                        anim.stair.owner = nullptr;
+                    }
+                } else {
+                    anim.stair.owner = nullptr; // up again: play continues
+                }
+            }
+        }
+        bool stairBusy = anim.stair.owner != nullptr;
+
+        if (stairBusy) {
+            // The game waits while the player is on the stairs.
+            acc = 0.0;
+            anim.alpha = 1.0f;
+            anim.playerFromDx = anim.playerFromDy = 0;
+            anim.enemyFromDx = anim.enemyFromDy = 0;
+        } else if (!game.paused) {
             acc += dt;
             int guard = 0;
             while (acc >= game.tickSeconds && guard++ < 8) {
                 acc -= game.tickSeconds;
+                int pOldX = game.player.myX, pOldY = game.player.myY;
+                int pOldHX = game.player.heartX, pOldHY = game.player.heartY;
+                int eOldX = game.enemy.myX, eOldY = game.enemy.myY;
+                int eOldHX = game.enemy.heartX, eOldHY = game.enemy.heartY;
+                bool eWas = game.enemyExists && !game.enemy.dead;
+                long long seedBefore = game.curSeed;
                 game.tick();
+                takeArmSlides();
+
+                // Turns that happened in this tick, with the old heart cell for the position shift.
+                bool playerTurned = false, enemyTurned = false;
+                for (const Game::TurnAnim& ta : game.turnAnims) {
+                    if (ta.seq <= lastTurnSeq) continue;
+                    lastTurnSeq = ta.seq;
+                    AnimState::Turn tr;
+                    tr.owner = ta.owner;
+                    tr.rotation = ta.rotation;
+                    tr.ok = ta.ok;
+                    if (ta.ok && ta.owner == &game.player) {
+                        tr.shiftX = (float)(pOldX + pOldHX - (game.player.myX + game.player.heartX));
+                        tr.shiftY = (float)(pOldY + pOldHY - (game.player.myY + game.player.heartY));
+                    } else if (ta.ok && ta.owner == &game.enemy && game.enemyExists) {
+                        tr.shiftX = (float)(eOldX + eOldHX - (game.enemy.myX + game.enemy.heartX));
+                        tr.shiftY = (float)(eOldY + eOldHY - (game.enemy.myY + game.enemy.heartY));
+                    }
+                    turns.erase(std::remove_if(turns.begin(), turns.end(),
+                                               [&](const AnimState::Turn& t) { return t.owner == tr.owner; }),
+                                turns.end());
+                    turns.push_back(tr);
+                    if (ta.owner == &game.player) playerTurned = true;
+                    if (ta.owner == &game.enemy) enemyTurned = true;
+                }
+                game.turnAnims.clear();
+
+                // Save the old cell minus the new cell, so drawing can slide the robot into its new cell.
+                bool sameArena = seedBefore == game.curSeed;
+                int dx = pOldX - game.player.myX, dy = pOldY - game.player.myY;
+                bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= 2 && std::abs(dy) <= 2;
+                anim.playerFromDx = okPlayer ? dx : 0;
+                anim.playerFromDy = okPlayer ? dy : 0;
+                int ex = eOldX - game.enemy.myX, ey = eOldY - game.enemy.myY;
+                bool okEnemy = sameArena && !enemyTurned && eWas && game.enemyExists && !game.enemy.dead &&
+                               game.enemy.born && std::abs(ex) <= 2 && std::abs(ey) <= 2;
+                anim.enemyFromDx = okEnemy ? ex : 0;
+                anim.enemyFromDy = okEnemy ? ey : 0;
             }
+            anim.alpha = (float)std::min(1.0, acc / game.tickSeconds);
         } else {
             acc = 0.0;
+            anim.alpha = 1.0f;
+            anim.playerFromDx = anim.playerFromDy = 0;
+            anim.enemyFromDx = anim.enemyFromDy = 0;
         }
 
-        // Camera: follow the player's heart (or the edit cursor), keep the view inside the arena.
+        // Arms slide out to the far point and back over one tick (sine shape). Pausing freezes them.
+        if (!game.paused) {
+            for (ArmTrack& at : arms) at.t += dt;
+            arms.erase(std::remove_if(arms.begin(), arms.end(),
+                                      [&](const ArmTrack& at) { return at.t >= game.tickSeconds; }),
+                       arms.end());
+        }
+        anim.arms.clear();
+        for (const ArmTrack& at : arms) {
+            AnimState::Arm arm = at.arm;
+            double p = std::max(0.0, std::min(1.0, at.t / game.tickSeconds));
+            arm.offset = (float)(at.steps * std::sin(3.14159265358979323846 * p));
+            anim.arms.push_back(std::move(arm));
+        }
+
+        // Turns: the robot turns for one tick, then the face spins upright for one more tick.
+        if (!game.paused) {
+            for (AnimState::Turn& t : turns) t.t += dt;
+            turns.erase(std::remove_if(turns.begin(), turns.end(),
+                                       [&](const AnimState::Turn& t) {
+                                           return t.t >= game.tickSeconds * (t.ok ? 2.0 : 1.0);
+                                       }),
+                        turns.end());
+        }
+        anim.turns = turns;
+
+        // Camera: follow the player's drawn heart (or the edit cursor), keep the view inside the arena.
         int W = GetScreenWidth(), H = GetScreenHeight();
         float playH = (float)H - 140.0f; // the HUD panel covers the bottom of the screen
         if (playH < 200.0f) playH = (float)H * 0.6f;
-        int fx = game.player.isEditing ? game.player.myX + game.player.editCurX
-                                       : game.player.myX + game.player.heartX;
-        int fy = game.player.isEditing ? game.player.myY + game.player.editCurY
-                                       : game.player.myY + game.player.heartY;
-        float tx = (fx + 0.5f) * TILE - W * 0.5f;
-        float ty = (fy + 0.5f) * TILE - playH * 0.5f;
+        float fxc, fyc; // target point, in world pixels
+        if (game.player.isEditing) {
+            float inv = 1.0f - anim.alpha;
+            float px = game.player.myX + anim.playerFromDx * inv; // drawn player position, in cells
+            float py = game.player.myY + anim.playerFromDy * inv;
+            fxc = (px + game.player.editCurX + 0.5f) * TILE;
+            fyc = (py + game.player.editCurY + 0.5f) * TILE;
+        } else {
+            drawnHeartCenter(game, anim, game.player, fxc, fyc);
+        }
+        float tx = fxc - W * 0.5f;
+        float ty = fyc - playH * 0.5f;
         float worldW = game.numPiecesX * TILE, worldH = game.numPiecesY * TILE;
         if (worldW <= W) tx = (worldW - W) * 0.5f;
         else tx = std::max(0.0f, std::min(tx, worldW - W));
@@ -186,7 +348,7 @@ int main(int argc, char** argv) {
 
         BeginDrawing();
         ClearBackground(Color{18, 28, 14, 255});
-        renderer.draw(game, camX, camY, W, H);
+        renderer.draw(game, anim, camX, camY, W, H);
         EndDrawing();
     }
 

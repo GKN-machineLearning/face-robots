@@ -105,6 +105,132 @@ std::string blockSpriteId(const Block* b) {
     return b->type; // knife, motor, fan, ladder, crystal, blinder, scrambler, obstacle, bomb
 }
 
+// Pixel offset that pulls a robot back toward its old cell while the current tick plays.
+void robotDrawOffset(const Game& g, const AnimState& anim, const Robot* R, float& ox, float& oy) {
+    float inv = 1.0f - anim.alpha;
+    if (R == &g.player) {
+        ox += anim.playerFromDx * inv * TILE;
+        oy += anim.playerFromDy * inv * TILE;
+    } else if (g.enemyExists && R == &g.enemy) {
+        ox += anim.enemyFromDx * inv * TILE;
+        oy += anim.enemyFromDy * inv * TILE;
+    }
+}
+
+// Drawn turn pose of a robot for the current frame (all zero when no turn is playing).
+struct RobotPose {
+    bool turning = false;
+    float pivotX = 0.0f, pivotY = 0.0f;   // world pixels of the heart cell center (new pose)
+    float angle = 0.0f;                   // robot rotation, degrees clockwise (0 = at rest)
+    float faceAngle = 0.0f;               // face rotation, degrees clockwise (0 = upright)
+    float shiftX = 0.0f, shiftY = 0.0f;   // position shift, pixels (0 = at the new pose)
+};
+
+RobotPose robotPose(const Game& g, const AnimState& anim, const Robot* R) {
+    RobotPose p;
+    p.pivotX = (R->myX + R->heartX + 0.5f) * TILE;
+    p.pivotY = (R->myY + R->heartY + 0.5f) * TILE;
+    if (anim.turns.empty()) return p;
+    const double T = g.tickSeconds > 0.0 ? g.tickSeconds : 0.16;
+    const double HALF_PI = 1.5707963267948966;
+    // Use the newest turn for this robot.
+    const AnimState::Turn* turn = nullptr;
+    for (const AnimState::Turn& t : anim.turns)
+        if (t.owner == R) turn = &t;
+    if (!turn) return p;
+    const AnimState::Turn& t = *turn;
+    p.turning = true;
+    if (!t.ok) {
+        // Blocked turn: the robot turns part way (about a third of a quarter turn) and turns back.
+        if (t.t < T) {
+            double p1 = std::max(0.0, std::min(1.0, t.t / T));
+            p.angle = 32.0f * t.rotation * (float)std::sin(3.14159265358979323846 * p1);
+            p.faceAngle = p.angle;
+        }
+        return p;
+    }
+    if (t.t < T) {
+        // Robot turn: ease out from the old facing to the new facing.
+        double p1 = std::max(0.0, std::min(1.0, t.t / T));
+        double e = std::sin(p1 * HALF_PI); // easeOutSine, the fabric.js default
+        p.angle = -90.0f * t.rotation * (float)(1.0 - e);
+        p.faceAngle = p.angle;
+        p.shiftX = t.shiftX * (float)(1.0 - p1) * TILE;
+        p.shiftY = t.shiftY * (float)(1.0 - p1) * TILE;
+    } else {
+        // Face spins back upright (shortest way) over the next tick, easeInSine.
+        double p2 = std::max(0.0, std::min(1.0, (t.t - T) / T));
+        p.faceAngle = -90.0f * t.rotation * (float)std::cos(p2 * HALF_PI);
+        if (p2 >= 1.0) {
+            p.turning = false;
+            p.faceAngle = 0.0f;
+        }
+    }
+    return p;
+}
+
+// Move a drawn cell position (screen pixels, top-left) for the robot's turn: rotate it around the
+// heart cell center and add the turn's position shift. extraRot gets the sprite rotation to add.
+void applyTurn(const Game& g, const AnimState& anim, const Robot* R, float camX, float camY, float& sx,
+               float& sy, float& extraRot) {
+    if (!R || anim.turns.empty()) return;
+    RobotPose pose = robotPose(g, anim, R);
+    if (!pose.turning) return;
+    if (pose.angle != 0.0f) {
+        float pvx = pose.pivotX - camX, pvy = pose.pivotY - camY;
+        float cxs = sx + TILE * 0.5f, cys = sy + TILE * 0.5f;
+        float dx = cxs - pvx, dy = cys - pvy;
+        float a = pose.angle * 0.017453292519943295f;
+        float ca = std::cos(a), sa = std::sin(a);
+        sx = pvx + ca * dx - sa * dy - TILE * 0.5f;
+        sy = pvy + sa * dx + ca * dy - TILE * 0.5f;
+        extraRot += pose.angle;
+    }
+    sx += pose.shiftX;
+    sy += pose.shiftY;
+}
+
+// Drawn body pose of the player during the stair animation.
+struct StairPose {
+    bool active = false;
+    float hx = 0.0f, hy = 0.0f; // heart center of the body at rest, world pixels
+    float cx = 0.0f, cy = 0.0f; // drawn heart center, world pixels
+    float angle = 0.0f;         // degrees clockwise
+    float scale = 1.0f;
+};
+
+StairPose stairPose(const AnimState& anim, const Robot* R) {
+    StairPose p;
+    if (!anim.stair.owner || R != anim.stair.owner) return p;
+    p.active = true;
+    p.hx = (R->myX + R->heartX + 0.5f) * TILE;
+    p.hy = (R->myY + R->heartY + 0.5f) * TILE;
+    double dur = anim.stair.duration > 0.0f ? anim.stair.duration : 1.024;
+    double prog = std::max(0.0, std::min(1.0, anim.stair.t / dur));
+    double e = std::sin(prog * 1.5707963267948966); // easeOutSine, the fabric.js default
+    p.cx = anim.stair.fromX + (anim.stair.toX - anim.stair.fromX) * (float)e;
+    p.cy = anim.stair.fromY + (anim.stair.toY - anim.stair.fromY) * (float)e;
+    p.angle = 1800.0f * (float)e; // 360 * stairRotations (5), clockwise
+    p.scale = anim.stair.phase == 0 ? 1.0f - 0.9f * (float)e : 0.1f + 0.9f * (float)e;
+    return p;
+}
+
+// Move a drawn cell (screen pixels, top-left of a TILE x TILE cell) for the stair animation: scale
+// and rotate it about the drawn heart center. It replaces the cell position. scale gets the size.
+void applyStair(const AnimState& anim, const Robot* R, float camX, float camY, float& sx, float& sy,
+                float& extraRot, float& scale) {
+    StairPose sp = stairPose(anim, R);
+    if (!sp.active) return;
+    float dx = (sx + TILE * 0.5f - (sp.hx - camX)) * sp.scale;
+    float dy = (sy + TILE * 0.5f - (sp.hy - camY)) * sp.scale;
+    float a = sp.angle * 0.017453292519943295f;
+    float ca = std::cos(a), sa = std::sin(a);
+    sx = (sp.cx - camX) + ca * dx - sa * dy - TILE * 0.5f;
+    sy = (sp.cy - camY) + sa * dx + ca * dy - TILE * 0.5f;
+    extraRot += sp.angle;
+    scale = sp.scale;
+}
+
 } // namespace
 
 bool GuiRenderer::load(const std::string& imagesDir) {
@@ -151,7 +277,7 @@ void GuiRenderer::label(const char* text, float x, float y, float size, Color co
     DrawTextEx(font, text, {x, y}, size, 1.0f, color);
 }
 
-void GuiRenderer::drawCell(const Block* b, float sx, float sy) const {
+void GuiRenderer::drawCell(const Block* b, float sx, float sy, float extraRotation, float scale) const {
     float cx = sx + TILE * 0.5f, cy = sy + TILE * 0.5f;
     Color tint = WHITE;
     if (b->type == "obstacle") {
@@ -161,43 +287,49 @@ void GuiRenderer::drawCell(const Block* b, float sx, float sy) const {
         unsigned char k = (unsigned char)(105 + 150 * ratio);
         tint = Color{k, k, k, 255};
     }
-    sprite(blockSpriteId(b), cx, cy, TILE, TILE, pointRotation(b), tint);
+    sprite(blockSpriteId(b), cx, cy, TILE * scale, TILE * scale, pointRotation(b) + extraRotation, tint);
     if (b->owner && b->owner->isEnemy && !b->owner->born)
         DrawRectangle((int)sx, (int)sy, (int)TILE, (int)TILE, Color{255, 0, 0, 70});
 }
 
-void GuiRenderer::drawFaces(const Game& g, float camX, float camY) const {
-    auto drawOne = [&](const Robot& R) {
-        if (R.gridSize <= 0 || !R.heart) return;
-        int ax = R.myX + R.heartX, ay = R.myY + R.heartY;
-        if (!g.inArena(ax, ay)) return;
-        std::string face;
-        if (R.dead) {
-            face = R.isThief ? "thiefScared" : (R.isEnemy ? "badfaceDead" : "goodfaceDead");
-        } else if (R.isThief) {
-            face = R.hurtFlash > 0 ? "thiefScared" : "thiefFace";
-        } else if (R.isEnemy) {
-            static const char* dirs[4] = {"badfaceRight", "badfaceDown", "badfaceLeft", "badfaceUp"};
-            if (!R.born) face = "badfaceIgnore";
-            else if (R.hurtFlash > 0) face = "badfaceHurt";
-            else if (R.blindTimer > 0) face = "badfaceBlind";
-            else if (R.scrambleTimer > 0) face = "badfaceConfused";
-            else face = dirs[((R.facing % 4) + 4) % 4];
-        } else {
-            static const char* dirs[4] = {"goodfaceLeft", "goodfaceUp", "goodfaceRight", "goodfaceDown"};
-            if (R.hurtFlash > 0) face = "goodfaceHurt";
-            else if (R.blindTimer > 0) face = "goodfaceBlind";
-            else if (R.scrambleTimer > 0) face = "goodfaceConfused";
-            else face = dirs[((R.facing % 4) + 4) % 4];
-        }
-        float cx = (ax + 0.5f) * TILE - camX, cy = (ay + 0.5f) * TILE - camY;
-        sprite(face, cx, cy, TILE, TILE * 1.5f);
-    };
-    drawOne(g.player);
-    if (g.enemyExists && g.enemy.gridSize > 0 && !g.enemy.dead) drawOne(g.enemy);
+void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R, float camX, float camY) const {
+    if (R.gridSize <= 0 || !R.heart) return;
+    int ax = R.myX + R.heartX, ay = R.myY + R.heartY;
+    std::string face;
+    if (R.dead) {
+        face = R.isThief ? "thiefScared" : (R.isEnemy ? "badfaceDead" : "goodfaceDead");
+    } else if (R.isThief) {
+        face = R.hurtFlash > 0 ? "thiefScared" : "thiefFace";
+    } else if (R.isEnemy) {
+        static const char* dirs[4] = {"badfaceRight", "badfaceDown", "badfaceLeft", "badfaceUp"};
+        if (!R.born) face = "badfaceIgnore";
+        else if (R.hurtFlash > 0) face = "badfaceHurt";
+        else if (R.blindTimer > 0) face = "badfaceBlind";
+        else if (R.scrambleTimer > 0) face = "badfaceConfused";
+        else face = dirs[((R.facing % 4) + 4) % 4];
+    } else {
+        static const char* dirs[4] = {"goodfaceLeft", "goodfaceUp", "goodfaceRight", "goodfaceDown"};
+        if (R.hurtFlash > 0) face = "goodfaceHurt";
+        else if (R.blindTimer > 0) face = "goodfaceBlind";
+        else if (R.scrambleTimer > 0) face = "goodfaceConfused";
+        else face = dirs[((R.facing % 4) + 4) % 4];
+    }
+    StairPose sp = stairPose(anim, &R);
+    if (sp.active) {
+        // On the stairs: the face turns and shrinks with the robot, at the drawn heart center.
+        sprite(face, sp.cx - camX, sp.cy - camY, TILE * sp.scale, TILE * 1.5f * sp.scale, sp.angle);
+        return;
+    }
+    float ox = 0.0f, oy = 0.0f;
+    robotDrawOffset(g, anim, &R, ox, oy);
+    RobotPose pose = robotPose(g, anim, &R);
+    // The face center is the heart cell center, so a turn rotation spins the face in place.
+    float cx = (ax + 0.5f) * TILE - camX + ox + pose.shiftX;
+    float cy = (ay + 0.5f) * TILE - camY + oy + pose.shiftY;
+    sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-void GuiRenderer::drawWorld(const Game& g, float camX, float camY, int W, int H) const {
+void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, float camY, int W, int H) const {
     // Grass background, tiled, with slow parallax.
     if (const Texture2D* grass = get("grass")) {
         const float gt = 800.0f;
@@ -238,6 +370,17 @@ void GuiRenderer::drawWorld(const Game& g, float camX, float camY, int W, int H)
         }
     }
 
+    // A block in an arm that is sliding out is drawn in the arm pass below, on top of the arena.
+    auto isSlidingArmBlock = [&](const Block* b) {
+        if (anim.arms.empty()) return false;
+        for (const AnimState::Arm& arm : anim.arms) {
+            if (arm.offset <= 0.001f) continue;
+            for (const Block* ab : arm.blocks)
+                if (ab == b) return true;
+        }
+        return false;
+    };
+
     // Arena blocks (landscape, player, enemy, flying arms).
     int cx0 = std::max(0, x0), cx1 = std::min(g.numPiecesX - 1, x1);
     int cy0 = std::max(0, y0), cy1 = std::min(g.numPiecesY - 1, y1);
@@ -252,18 +395,53 @@ void GuiRenderer::drawWorld(const Game& g, float camX, float camY, int W, int H)
                 DrawRectangle((int)sx, (int)sy, (int)TILE, (int)TILE, Color{0, 0, 0, 150});
                 continue;
             }
-            if (b->type == "heart") continue; // the face is drawn on top
-            drawCell(b, sx, sy);
+            if (b->type == "heart") {
+                // Heart cell: draw the robot's face last, in this cell's draw order.
+                auto heartAt = [&](const Robot& R) {
+                    return R.gridSize > 0 && R.heart && R.myX + R.heartX == x && R.myY + R.heartY == y;
+                };
+                if (heartAt(g.player)) drawFace(g, anim, g.player, camX, camY);
+                else if (g.enemyExists && !g.enemy.dead && heartAt(g.enemy)) drawFace(g, anim, g.enemy, camX, camY);
+                continue;
+            }
+            if (isSlidingArmBlock(b)) continue;
+            float bx = sx, by = sy, brot = 0.0f, bscale = 1.0f;
+            robotDrawOffset(g, anim, b->owner, bx, by);
+            applyStair(anim, b->owner, camX, camY, bx, by, brot, bscale);
+            applyTurn(g, anim, b->owner, camX, camY, bx, by, brot);
+            drawCell(b, bx, by, brot, bscale);
         }
     }
 
-    drawFaces(g, camX, camY);
+    // Motor and spring arms: draw the slid-out blocks on top of the arena.
+    for (const AnimState::Arm& arm : anim.arms) {
+        if (arm.offset <= 0.001f || !arm.owner) continue;
+        const Robot& R = *arm.owner;
+        if (&R != &g.player && !(g.enemyExists && &R == &g.enemy)) continue;
+        float ox = 0.0f, oy = 0.0f;
+        robotDrawOffset(g, anim, &R, ox, oy);
+        for (size_t i = 0; i < arm.blocks.size(); i++) {
+            const Block* b = arm.blocks[i];
+            if (!b || b->destroyed) continue;
+            int hx = arm.homeX[i], hy = arm.homeY[i];
+            if (hx < 0 || hy < 0 || hx >= R.gridSize || hy >= R.gridSize || R.grid[hx][hy] != b) continue;
+            if (g.player.blindTimer > 0 && b->owner == &g.enemy) continue; // hidden by a blinder
+            float fx = (R.myX + hx + arm.dx * arm.offset) * TILE - camX + ox;
+            float fy = (R.myY + hy + arm.dy * arm.offset) * TILE - camY + oy;
+            float brot = 0.0f, bscale = 1.0f;
+            applyStair(anim, &R, camX, camY, fx, fy, brot, bscale);
+            applyTurn(g, anim, &R, camX, camY, fx, fy, brot);
+            if (fx > W || fy > H || fx + TILE < 0 || fy + TILE < 0) continue;
+            drawCell(b, fx, fy, brot, bscale);
+        }
+    }
 
     // Edit mode: cursor and a ghost of the block that would be placed.
     const Robot& P = g.player;
     if (P.isEditing) {
         int ex = P.myX + P.editCurX, ey = P.myY + P.editCurY;
         float sx = ex * TILE - camX, sy = ey * TILE - camY;
+        robotDrawOffset(g, anim, &P, sx, sy);
         if (P.selectedType >= 0 && P.selectedType < (int)P.invTypes.size() &&
             g.isAddable(P, P.editCurX, P.editCurY)) {
             sprite(invSpriteId(P.invTypes[P.selectedType]), sx + TILE * 0.5f, sy + TILE * 0.5f, TILE, TILE,
@@ -386,8 +564,22 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
     }
 }
 
-void GuiRenderer::draw(const Game& g, float camX, float camY, int W, int H) {
-    drawWorld(g, camX, camY, W, H);
+void drawnHeartCenter(const Game& g, const AnimState& anim, const Robot& R, float& outX, float& outY) {
+    StairPose sp = stairPose(anim, &R);
+    if (sp.active) {
+        outX = sp.cx;
+        outY = sp.cy;
+        return;
+    }
+    RobotPose pose = robotPose(g, anim, &R);
+    float ox = 0.0f, oy = 0.0f;
+    robotDrawOffset(g, anim, &R, ox, oy);
+    outX = pose.pivotX + pose.shiftX + ox;
+    outY = pose.pivotY + pose.shiftY + oy;
+}
+
+void GuiRenderer::draw(const Game& g, const AnimState& anim, float camX, float camY, int W, int H) {
+    drawWorld(g, anim, camX, camY, W, H);
     drawHud(g, W, H);
 }
 

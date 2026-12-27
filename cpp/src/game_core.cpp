@@ -208,6 +208,7 @@ void Game::leaveArena(int dirX, int dirY) {
 }
 
 void Game::descendStairs() {
+    willGoDownStairs = false;
     if (!player.stairsHere || !land) return;
     Stair st = *player.stairsHere;
     int stairIdx = 0;
@@ -248,6 +249,9 @@ void Game::descendStairs() {
             player.myX -= 1;
             player.myY -= 1;
         }
+        stairArrival.x = (float)(ds.x + 1);
+        stairArrival.y = (float)(ds.y + 1);
+        stairArrival.seq = ++stairSeq;
     }
     player.movX = 0;
     player.movY = 0;
@@ -992,6 +996,14 @@ void Game::tryRotate(Robot& R, int rotation) {
     recomputeBounds(R);
     updateGrid(R, false);
     setupWeapons(R);
+
+    // Record the turn so a graphical front end can animate it.
+    TurnAnim ta;
+    ta.owner = &R;
+    ta.rotation = rotation > 0 ? 1 : -1;
+    ta.ok = ok;
+    ta.seq = ++turnSeq;
+    turnAnims.push_back(ta);
 }
 
 void Game::setMovement(Robot& R, int x, int y) {
@@ -1647,6 +1659,8 @@ void Game::robotStep(Robot& R) {
 
 void Game::tick() {
     if (paused) return;
+    armSlides.clear();
+    turnAnims.clear();
     ticks++;
     if (messageTimer > 0) {
         messageTimer--;
@@ -1744,6 +1758,12 @@ void Game::tick() {
         pendingPlayerRestart = false;
         restartAfterDeath();
     }
+
+    // Take the stairs one tick after the key press, as the browser game does.
+    if (willGoDownStairs) {
+        if (player.alive && !player.dead && player.stairsHere) descendStairs();
+        else willGoDownStairs = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1790,7 +1810,7 @@ void Game::inputConfirm() {
         placeEditBlock(player, player.editCurX, player.editCurY);
         return;
     }
-    if (player.stairsHere) descendStairs();
+    if (player.stairsHere) willGoDownStairs = true;
 }
 
 void Game::inputDelete() {

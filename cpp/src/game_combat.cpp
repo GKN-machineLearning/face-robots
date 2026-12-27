@@ -283,6 +283,23 @@ bool Game::slideArm(Robot& R, std::vector<Block*> arm, int dx, int dy, int steps
     recomputeBounds(R);
     setupWeapons(R);
     updateGrid(R, false);
+
+    // Record the slide so a graphical front end can animate the arm out and back.
+    if (movedOut > 0) {
+        ArmSlide rec;
+        rec.owner = &R;
+        rec.dx = dx;
+        rec.dy = dy;
+        rec.steps = movedOut;
+        rec.seq = ++armSlideSeq;
+        for (int i = 0; i < n; i++) {
+            if (moving[i]->destroyed) continue;
+            rec.blocks.push_back(moving[i]);
+            rec.homeX.push_back(ox[i]);
+            rec.homeY.push_back(oy[i]);
+        }
+        if (!rec.blocks.empty()) armSlides.push_back(std::move(rec));
+    }
     return movedOut > 0;
 }
 

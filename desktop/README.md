@@ -69,9 +69,18 @@ facerobots [--seed N] [--no-enemy] [--difficulty 0..1] [--headless N]
 
 ## What is different from the browser game
 
-- The picture steps once per game tick (0.16 s). The camera moves smoothly.
-- Motor arms and springs fire in one tick, so you see the result, not the arm
-  sliding out and back.
+- Each game tick lasts 0.16 s. Robots slide from the old cell to the new cell
+  during the tick. Motor and spring arms slide out to their far point and come
+  back during the tick.
+- A robot turn plays in two ticks, as in the browser game. First the robot
+  turns about its heart, with the face on it. Then the face spins back upright
+  in the next tick. A blocked turn wobbles and turns back.
+- The stairs play as in the browser game. The player spins 5 full turns
+  clockwise, shrinks to a tenth of its size and slides to the stairs center
+  (1.024 s, ease out). Then the arena changes, and the player spins back up to
+  full size at the new stairs (1.024 s, ease out). Keys and game ticks wait
+  until the player is up again.
+- The camera moves smoothly and follows the drawn robot position.
 - Multiplayer, saving, replays and the menu screens are not ported (same as the
   terminal version).
 - The HUD text is the same information as the terminal version: message,
