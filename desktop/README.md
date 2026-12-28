@@ -14,14 +14,19 @@ need WSL, vcpkg, or system packages.
 
 1. In the Visual Studio Installer, install the **"Desktop development with C++"**
    workload.
-2. Start Visual Studio. Select **File -> Open -> Folder** and pick this
-   repository folder (the one that contains `CMakeLists.txt` and `desktop/`).
+2. Start Visual Studio. Select **File -> Open -> Folder** and pick the
+   `desktop` folder (the one with `CMakeLists.txt`), or the repository folder
+   above it. Both build the same game.
 3. Visual Studio reads `CMakeLists.txt` and starts CMake. The first time, it
    downloads raylib 6.2 from GitHub (Internet is needed). Wait until the output
    window says **CMake generation finished**.
-4. Select the target **facerobots** in the toolbar. Select **Build -> Build All**.
+4. Look at the toolbar at the top. There are two drop-down boxes next to the
+   green play button: the build type (for example **x64-Debug**) and the
+   startup item. Set the startup item to **facerobots.exe** (or right-click
+   `facerobots.exe` in Solution Explorer and select **Set as Startup Item**).
+   Select **Build -> Build All**.
 5. Run the game with **Debug -> Start Without Debugging** (`Ctrl+F5`), or start
-   `out\build\x64-Debug\facerobots.exe` (or `x64-Release`) directly.
+   `out\build\x64-Debug\facerobots.exe` directly.
 
 CMake copies the `images/` folder next to `facerobots.exe`, so you can start the
 program from Explorer. The program also looks in the `images/` folder of the
