@@ -43,7 +43,7 @@ const AssetEntry kAssets[] = {
     {"hook", "hook.png"},
     {"hand", "hand.png"},
     {"handClosed", "handClosed.png"},
-    {"grass", "grass.jpg"},
+    {"grass", "grass.png"}, // 800x800 copy of grass.jpg; raylib cannot read the progressive grass.jpg
     {"goodface", "faces/goodface.png"},
     {"goodfaceDead", "faces/goodfaceDead.png"},
     {"goodfaceHurt", "faces/goodfaceHurt.png"},
