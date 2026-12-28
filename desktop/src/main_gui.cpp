@@ -62,12 +62,29 @@ static void printHelp() {
         "  Close the window    quit\n");
 }
 
-// Find the repo's images/ folder next to the program or one/two levels up.
-static std::string findImagesDir() {
-    std::string app = GetApplicationDirectory(); // ends with a path separator
-    std::string cands[] = {app + "images/", app + "../images/", app + "../../images/",
-                           "images/",      "../images/",      "../../images/"};
+#ifndef FR_REPO_IMAGES_DIR
+#define FR_REPO_IMAGES_DIR "" // set by CMake to the repo's images/ folder
+#endif
+
+// Find the repo's images/ folder: next to the program, up to six levels up (Visual Studio builds
+// under out/build/x64-Debug/desktop/...), in the current folder, or the repo folder this program
+// was built from. Record every folder tried so a failure is easy to diagnose.
+static std::string findImagesDir(std::vector<std::string>& tried) {
+    std::string app = GetApplicationDirectory();
+    if (!app.empty() && app.back() != '/' && app.back() != '\\') app += '/';
+    std::vector<std::string> cands;
+    std::string up = app;
+    for (int i = 0; i < 7; i++) {
+        cands.push_back(up + "images/");
+        up += "../";
+    }
+    cands.push_back("images/");
+    cands.push_back("../images/");
+    cands.push_back("../../images/");
+    std::string repo = FR_REPO_IMAGES_DIR;
+    if (!repo.empty()) cands.push_back(repo + "/");
     for (const std::string& c : cands) {
+        tried.push_back(c);
         std::string probe = c + "block.png";
         if (FileExists(probe.c_str())) return c;
     }
@@ -119,11 +136,14 @@ int main(int argc, char** argv) {
     SetExitKey(KEY_NULL); // Esc must not close the window (it closes the help panel)
     SetTargetFPS(60);
 
-    std::string dir = findImagesDir();
+    std::vector<std::string> tried;
+    std::string dir = findImagesDir(tried);
     GuiRenderer renderer;
     if (dir.empty() || !renderer.load(dir)) {
-        TraceLog(LOG_ERROR, "Face Robots: cannot load images/ (it must be next to the program or one level up)");
-        std::fprintf(stderr, "Face Robots: cannot load images/. Run the game from its build folder or the repo root.\n");
+        TraceLog(LOG_ERROR, "Face Robots: cannot load images/ from %s", dir.empty() ? "any known folder" : dir.c_str());
+        std::fprintf(stderr, "Face Robots: cannot load images/.\n");
+        std::fprintf(stderr, "Program folder: %s\n", GetApplicationDirectory());
+        for (const std::string& c : tried) std::fprintf(stderr, "  tried %s\n", c.c_str());
         CloseWindow();
         return 1;
     }

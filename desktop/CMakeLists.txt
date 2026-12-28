@@ -33,6 +33,11 @@ add_executable(facerobots
 target_include_directories(facerobots PRIVATE src ${LOGIC_DIR})
 target_link_libraries(facerobots PRIVATE raylib)
 
+# Remember the repo's images/ folder, so the game still finds the graphics when it runs from the
+# Visual Studio build tree (out/build/x64-Debug/...), where the folder is many levels up.
+get_filename_component(FR_IMAGES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../images" ABSOLUTE)
+target_compile_definitions(facerobots PRIVATE FR_REPO_IMAGES_DIR="${FR_IMAGES_DIR}")
+
 if(MSVC)
     target_compile_options(facerobots PRIVATE /utf-8 /W3)
 else()

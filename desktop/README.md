@@ -24,7 +24,10 @@ need WSL, vcpkg, or system packages.
    `out\build\x64-Debug\facerobots.exe` (or `x64-Release`) directly.
 
 CMake copies the `images/` folder next to `facerobots.exe`, so you can start the
-program from Explorer.
+program from Explorer. The program also looks in the `images/` folder of the
+source repo (the folder with `CMakeLists.txt`), so it runs from Visual Studio
+even when the copy is missing. If loading fails, the program prints every
+folder it tried.
 
 ## Build with CMake in a terminal
 
