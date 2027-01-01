@@ -129,24 +129,49 @@ void Game::enterArena(Landscape* L, bool spawnNewEnemy) {
     if (spawnNewEnemy && !noEnemyMode) spawnEnemy();
 }
 
-int Game::findEntryCoord(Landscape& L, bool horizontalMove, int guess, int sizeAlong) {
+// Number of stone cells from the entry edge (low or high end of the axis) to the first floor
+// cell along one line across the robot's body.
+static int entryLineDepth(const Landscape& L, bool horizontalMove, bool fromHigh, int along) {
+    if (horizontalMove) {
+        int W = L.width();
+        for (int k = 0; k < W; k++) {
+            int x = fromHigh ? W - 1 - k : k;
+            if (L.cell(x, along) == 1) return k;
+        }
+        return W;
+    }
+    int H = L.height();
+    for (int k = 0; k < H; k++) {
+        int y = fromHigh ? H - 1 - k : k;
+        if (L.cell(along, y) == 1) return k;
+    }
+    return H;
+}
+
+// Stone thickness of the wall strip the robot must enter through at entry coordinate c.
+static int entryWallDepth(const Landscape& L, bool horizontalMove, bool fromHigh, int c, int sizeAlong) {
+    int depth = 0;
+    for (int t = 0; t < sizeAlong; t++)
+        depth = std::max(depth, entryLineDepth(L, horizontalMove, fromHigh, c + t));
+    return depth;
+}
+
+int Game::findEntryCoord(Landscape& L, bool horizontalMove, bool fromHigh, int guess, int sizeAlong) {
     int maxCoord = (horizontalMove ? L.height() : L.width()) - sizeAlong;
     if (maxCoord < 0) maxCoord = 0;
     guess = std::max(0, std::min(guess, maxCoord));
-    for (int off = 0; off <= maxCoord + 1; off++) {
-        for (int sgn = 1; sgn >= -1; sgn -= 2) {
-            int c = guess + sgn * off;
-            if (c < 0 || c > maxCoord) continue;
-            bool ok = true;
-            for (int t = 0; t < sizeAlong && ok; t++) {
-                int x = horizontalMove ? 1 : c + t;
-                int y = horizontalMove ? c + t : 1;
-                if (L.cell(x, y) != 1) ok = false;
-            }
-            if (ok) return c;
+    // Pick the entry line with the thinnest wall strip, nearest to the proportional guess.
+    int bestC = guess, bestDepth = -1, bestOff = 0;
+    for (int c = 0; c <= maxCoord; c++) {
+        int depth = entryWallDepth(L, horizontalMove, fromHigh, c, sizeAlong);
+        int off = std::abs(c - guess);
+        if (bestDepth < 0 || depth < bestDepth || (depth == bestDepth && off < bestOff)) {
+            bestDepth = depth;
+            bestOff = off;
+            bestC = c;
         }
     }
-    return guess;
+    return bestC;
 }
 
 void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladderY) {
@@ -172,24 +197,58 @@ void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladde
 
     if (dirX == 1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->height() / std::max(1, oldH));
-        int row = findEntryCoord(*L, true, guess, player.maxY - player.minY + 1);
+        int row = findEntryCoord(*L, true, false, guess, player.maxY - player.minY + 1);
         player.myY = row - player.minY;
         player.myX = -player.maxX - 1;
     } else if (dirX == -1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->height() / std::max(1, oldH));
-        int row = findEntryCoord(*L, true, guess, player.maxY - player.minY + 1);
+        int row = findEntryCoord(*L, true, true, guess, player.maxY - player.minY + 1);
         player.myY = row - player.minY;
         player.myX = numPiecesX - player.minX;
     } else if (dirY == 1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->width() / std::max(1, oldW));
-        int col = findEntryCoord(*L, false, guess, player.maxX - player.minX + 1);
+        int col = findEntryCoord(*L, false, false, guess, player.maxX - player.minX + 1);
         player.myX = col - player.minX;
         player.myY = -player.maxY - 1;
     } else {
         int guess = (int)std::lround(oldAbsAlong * (double)L->width() / std::max(1, oldW));
-        int col = findEntryCoord(*L, false, guess, player.maxX - player.minX + 1);
+        int col = findEntryCoord(*L, false, true, guess, player.maxX - player.minX + 1);
         player.myX = col - player.minX;
         player.myY = numPiecesY - player.minY;
+    }
+    // Walking into a new arena: open a passage through the wall strip at the entry line so the
+    // robot can always walk in (thick borders otherwise leave it stuck outside the arena). Clear
+    // at least until the heart is inside the arena.
+    if (!viaLadder && L) {
+        bool horizontal = dirX != 0;
+        bool fromHigh = (dirX < 0 || dirY < 0);
+        int sizeAlong = horizontal ? (player.maxY - player.minY + 1) : (player.maxX - player.minX + 1);
+        int entryCoord = horizontal ? (player.myY + player.minY) : (player.myX + player.minX);
+        int heartAlong = horizontal ? player.heartX : player.heartY;
+        int minAlong = horizontal ? player.minX : player.minY;
+        int maxAlong = horizontal ? player.maxX : player.maxY;
+        int heartDepth = (fromHigh ? (heartAlong - minAlong) : (maxAlong - heartAlong)) + 1;
+        int depth = std::max(entryWallDepth(*L, horizontal, fromHigh, entryCoord, sizeAlong), heartDepth);
+        for (int k = 0; k < depth; k++) {
+            for (int t = 0; t < sizeAlong; t++) {
+                int x, y;
+                if (horizontal) {
+                    x = fromHigh ? numPiecesX - 1 - k : k;
+                    y = entryCoord + t;
+                } else {
+                    x = entryCoord + t;
+                    y = fromHigh ? numPiecesY - 1 - k : k;
+                }
+                if (!inArena(x, y) || L->map[x][y] == 1) continue;
+                L->map[x][y] = 1;
+                Block* b = gameGrid[x][y];
+                if (b && b->owner == nullptr && !b->collectable) {
+                    b->destroyed = true;
+                    garbage.push_back(b);
+                    gameGrid[x][y] = nullptr;
+                }
+            }
+        }
     }
     // A ladder carries the robot into the new arena: as in the browser game it flips over the
     // edge and lands a random few squares inside, past the edge it came in from.
@@ -219,13 +278,10 @@ void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladde
         }
     }
     player.justArrived = true;
-    if (viaLadder) {
-        player.movX = keptMovX;
-        player.movY = keptMovY;
-    } else {
-        player.movX = 0;
-        player.movY = 0;
-    }
+    // Keep moving in the same direction (as the browser game does). Walking off an edge
+    // arrives just outside the new arena and the next step bashes through its first wall.
+    player.movX = keptMovX;
+    player.movY = keptMovY;
     player.hasWillMove = false;
     player.willRotate = 0;
     if (viaLadder) extractFromOverlap(player, 20);
@@ -978,10 +1034,10 @@ bool Game::extractFromOverlap(Robot& R, int maxCount) {
                 if (!b) continue;
                 int ax = R.myX + x, ay = R.myY + y;
                 bool ov = false;
-                if (ax < 0) { ov = true; right = true; }
-                else if (ax >= numPiecesX) { ov = true; left = true; }
-                else if (ay < 0) { ov = true; bottom = true; }
-                else if (ay >= numPiecesY) { ov = true; top = true; }
+                if (ax < 0) { ov = true; left = true; }
+                else if (ax >= numPiecesX) { ov = true; right = true; }
+                else if (ay < 0) { ov = true; top = true; }
+                else if (ay >= numPiecesY) { ov = true; bottom = true; }
                 else {
                     Block* other = gameGrid[ax][ay];
                     if (other != nullptr && other != b) {
@@ -1697,7 +1753,7 @@ void Game::checkObjectiveEvents(const std::string& event) {
 int Game::playerStepsPerTick() const {
     int s = player.fastSpeed_fixed;
     if (s < 1) s = 1;
-    return std::min(s, 4);
+    return std::min(s, MAX_SPEED);
 }
 
 // Mirror the robot across the axis given by the direction (x or y). Used when climbing.
@@ -1940,6 +1996,22 @@ void Game::tick() {
     }
 
     if (player.alive && !player.dead && !pendingPlayerRestart) {
+        // Apply the player's pending input first. The browser game changes direction first,
+        // recalculates the fan speed for the new direction and facing, then moves.
+        bool inputChanged = false;
+        if (player.willRotate != 0) {
+            int rot = player.willRotate;
+            player.willRotate = 0;
+            tryRotate(player, rot);
+            inputChanged = true;
+        }
+        if (player.hasWillMove) {
+            int nx = player.willMoveX, ny = player.willMoveY;
+            player.hasWillMove = false;
+            setMovement(player, nx, ny);
+            inputChanged = true;
+        }
+        if (inputChanged || player.movX != 0 || player.movY != 0) updateSpeed(player);
         int steps = playerStepsPerTick();
         for (int i = 0; i < steps; i++) {
             if (pendingPlayerRestart || pendingEnemyKill || !player.alive || player.dead) break;

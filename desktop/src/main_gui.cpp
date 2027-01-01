@@ -330,9 +330,10 @@ int main(int argc, char** argv) {
                 if (!sameArena) camInit = false; // the view jumps with the player to the new arena
 
                 // Save the old cell minus the new cell, so drawing can slide the robot into its new
-                // cell. Fast robots (fans) move up to 4 cells per tick and still slide smoothly.
+                // cell. Fast robots (fans) move up to MAX_SPEED cells per tick and still slide smoothly.
                 int dx = pOldX - game.player.myX, dy = pOldY - game.player.myY;
-                bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= 6 && std::abs(dy) <= 6;
+                bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= MAX_SPEED &&
+                                std::abs(dy) <= MAX_SPEED;
                 anim.playerFromDx = okPlayer ? dx : 0;
                 anim.playerFromDy = okPlayer ? dy : 0;
                 int ex = eOldX - game.enemy.myX, ey = eOldY - game.enemy.myY;

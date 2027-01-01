@@ -136,10 +136,10 @@ struct Game {
     bool inArena(int x, int y) const { return x >= 0 && y >= 0 && x < numPiecesX && y < numPiecesY; }
     void enterArena(Landscape* L, bool spawnNewEnemy);
     void recordChanged(Block* obstacle);
-    // Move to the next arena. Walking off the edge arrives outside the new arena (press move to
-    // enter it). A ladder climb (viaLadder) lands inside the new arena and records the flip.
+    // Move to the next arena. Walking off the edge arrives just outside the new arena and keeps
+    // moving into it. A ladder climb (viaLadder) lands inside the new arena and records the flip.
     void leaveArena(int dirX, int dirY, bool viaLadder = false, int ladderX = 0, int ladderY = 0);
-    int findEntryCoord(Landscape& L, bool horizontalMove, int guess, int sizeAlong);
+    int findEntryCoord(Landscape& L, bool horizontalMove, bool fromHigh, int guess, int sizeAlong);
     void descendStairs();
     void restartAfterDeath();
     void spawnEnemy();
