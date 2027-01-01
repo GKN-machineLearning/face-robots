@@ -195,25 +195,60 @@ void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladde
     curSeed = newSeed;
     enterArena(L, true);
 
+    // Entry line along the side (perpendicular to travel). The ladder flip below does not change
+    // this axis.
+    int entryRow = 0, entryCol = 0;
     if (dirX == 1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->height() / std::max(1, oldH));
-        int row = findEntryCoord(*L, true, false, guess, player.maxY - player.minY + 1);
-        player.myY = row - player.minY;
-        player.myX = -player.maxX - 1;
+        entryRow = findEntryCoord(*L, true, false, guess, player.maxY - player.minY + 1);
     } else if (dirX == -1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->height() / std::max(1, oldH));
-        int row = findEntryCoord(*L, true, true, guess, player.maxY - player.minY + 1);
-        player.myY = row - player.minY;
-        player.myX = numPiecesX - player.minX;
+        entryRow = findEntryCoord(*L, true, true, guess, player.maxY - player.minY + 1);
     } else if (dirY == 1) {
         int guess = (int)std::lround(oldAbsAlong * (double)L->width() / std::max(1, oldW));
-        int col = findEntryCoord(*L, false, false, guess, player.maxX - player.minX + 1);
-        player.myX = col - player.minX;
-        player.myY = -player.maxY - 1;
+        entryCol = findEntryCoord(*L, false, false, guess, player.maxX - player.minX + 1);
     } else {
         int guess = (int)std::lround(oldAbsAlong * (double)L->width() / std::max(1, oldW));
-        int col = findEntryCoord(*L, false, true, guess, player.maxX - player.minX + 1);
-        player.myX = col - player.minX;
+        entryCol = findEntryCoord(*L, false, true, guess, player.maxX - player.minX + 1);
+    }
+
+    // Heart center of the pose just outside the entry edge (before any flip).
+    float fromHeartX = 0.0f, fromHeartY = 0.0f;
+    bool haveFromHeart = false;
+    if (viaLadder) {
+        haveFromHeart = true;
+        if (dirX == 1) {
+            fromHeartX = -player.maxX - 1 + player.heartX + 0.5f;
+            fromHeartY = entryRow - player.minY + player.heartY + 0.5f;
+        } else if (dirX == -1) {
+            fromHeartX = numPiecesX - player.minX + player.heartX + 0.5f;
+            fromHeartY = entryRow - player.minY + player.heartY + 0.5f;
+        } else if (dirY == 1) {
+            fromHeartX = entryCol - player.minX + player.heartX + 0.5f;
+            fromHeartY = -player.maxY - 1 + player.heartY + 0.5f;
+        } else {
+            fromHeartX = entryCol - player.minX + player.heartX + 0.5f;
+            fromHeartY = numPiecesY - player.minY + player.heartY + 0.5f;
+        }
+        // A ladder carries the robot into the new arena with the same flip as a climb over a
+        // wall: mirror the grid and facing across the travel axis. The ladder cell moves with
+        // the flip.
+        flipRobot(player, dirX, dirY);
+        if (dirX != 0) ladderX = player.gridSize - 1 - ladderX;
+        if (dirY != 0) ladderY = player.gridSize - 1 - ladderY;
+    }
+
+    if (dirX == 1) {
+        player.myY = entryRow - player.minY;
+        player.myX = -player.maxX - 1;
+    } else if (dirX == -1) {
+        player.myY = entryRow - player.minY;
+        player.myX = numPiecesX - player.minX;
+    } else if (dirY == 1) {
+        player.myX = entryCol - player.minX;
+        player.myY = -player.maxY - 1;
+    } else {
+        player.myX = entryCol - player.minX;
         player.myY = numPiecesY - player.minY;
     }
     // Walking into a new arena: open a passage through the wall strip at the entry line so the
@@ -250,29 +285,20 @@ void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladde
             }
         }
     }
-    // A ladder carries the robot into the new arena: as in the browser game it flips over the
-    // edge and lands a random few squares inside, past the edge it came in from.
-    float fromHeartX = 0.0f, fromHeartY = 0.0f;
+    // A ladder carries the robot into the new arena: it flips over the edge (done above) and
+    // lands a random few squares inside, past the edge it came in from.
     if (viaLadder) {
         int in = player.gridSize + (int)fxRng.seededRandom(2, 10);
         if (dirX == 1) {
-            fromHeartX = -player.maxX - 1 + player.heartX + 0.5f;
-            fromHeartY = player.myY + player.heartY + 0.5f;
             player.myX = in - ladderX;
             player.myX = std::max(-player.minX, std::min(player.myX, numPiecesX - 1 - player.maxX));
         } else if (dirX == -1) {
-            fromHeartX = numPiecesX - player.minX + player.heartX + 0.5f;
-            fromHeartY = player.myY + player.heartY + 0.5f;
             player.myX = (numPiecesX - 1 - in) - ladderX;
             player.myX = std::max(-player.minX, std::min(player.myX, numPiecesX - 1 - player.maxX));
         } else if (dirY == 1) {
-            fromHeartX = player.myX + player.heartX + 0.5f;
-            fromHeartY = -player.maxY - 1 + player.heartY + 0.5f;
             player.myY = in - ladderY;
             player.myY = std::max(-player.minY, std::min(player.myY, numPiecesY - 1 - player.maxY));
         } else {
-            fromHeartX = player.myX + player.heartX + 0.5f;
-            fromHeartY = numPiecesY - player.minY + player.heartY + 0.5f;
             player.myY = (numPiecesY - 1 - in) - ladderY;
             player.myY = std::max(-player.minY, std::min(player.myY, numPiecesY - 1 - player.maxY));
         }
@@ -286,7 +312,7 @@ void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladde
     player.willRotate = 0;
     if (viaLadder) extractFromOverlap(player, 20);
     updateGrid(player, false);
-    if (viaLadder) {
+    if (viaLadder && haveFromHeart) {
         ClimbAnim ca;
         ca.owner = &player;
         ca.dirX = dirX;
@@ -1845,6 +1871,21 @@ bool Game::tryClimb(Robot& R) {
         wx += px;
         wy += py;
         if (!isStone(wx, wy)) return false;
+        // The move onto the wall must not be stopped by another block. A knife that is still
+        // cutting through a landscape block stops the robot the same way a wall block does, so
+        // let the normal move handle the collision and let the knife keep damaging the block.
+        // The ladder climbs once that block is gone and the ladder rests on the wall.
+        for (int x = R.minX; x <= R.maxX; x++) {
+            for (int y = R.minY; y <= R.maxY; y++) {
+                if (x < 0 || y < 0 || x >= R.gridSize || y >= R.gridSize) continue;
+                Block* b = R.grid[x][y];
+                if (!b || b->type == "ladder") continue;
+                int ax = R.myX + x + px, ay = R.myY + y + py;
+                if (!inArena(ax, ay)) continue;
+                Block* other = gameGrid[ax][ay];
+                if (other && other != b && other->owner != &R && !other->collectable) return false;
+            }
+        }
     }
     // Skip the wall strip and find the first cell beyond it.
     int guard = 0;
