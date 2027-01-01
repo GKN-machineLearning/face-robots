@@ -74,7 +74,7 @@ facerobots [--seed N] [--no-enemy] [--difficulty 0..1] [--headless N]
 | J | Test mode: new random shape with springs |
 | B | Test mode: new random shape with a blinder |
 | R | Test mode: new random shape with a scrambler |
-| L | Test mode: new random shape with a ladder |
+| L | Test mode: default 3x3 shape with ladders on each side |
 | K | Test mode: new random shape with crystal blocks |
 | C | Test mode: add a few test collectables around the player |
 | P | Pause |

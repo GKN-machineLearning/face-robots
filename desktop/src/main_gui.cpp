@@ -68,7 +68,7 @@ static void printHelp() {
         "  J                   test mode: new random shape with springs\n"
         "  B                   test mode: new random shape with a blinder\n"
         "  R                   test mode: new random shape with a scrambler\n"
-        "  L                   test mode: new random shape with a ladder\n"
+        "  L                   test mode: 3x3 shape with ladders on each side\n"
         "  K                   test mode: new random shape with crystal blocks\n"
         "  C                   test mode: add a few collectables around you\n"
         "  P                   pause\n"
@@ -307,16 +307,18 @@ int main(int argc, char** argv) {
                 }
                 game.turnAnims.clear();
 
-                // Climb flips that happened in this tick (a blocked climb flips part way and back).
+                // Climb flips that happened in this tick (a blocked climb flips part way and back;
+                // a climb into the next world flips from the new arena's edge to the landing spot).
                 bool sameArena = seedBefore == game.curSeed;
+                anim.climb.owner = nullptr;
                 for (const Game::ClimbAnim& ca : game.climbAnims) {
                     if (ca.seq <= lastClimbSeq) continue;
                     lastClimbSeq = ca.seq;
-                    if (!sameArena) continue; // arena changed: the old pose is in the old arena
                     anim.climb.owner = ca.owner;
                     anim.climb.dirX = ca.dirX;
                     anim.climb.dirY = ca.dirY;
                     anim.climb.blocked = ca.blocked;
+                    anim.climb.partial = ca.partial;
                     anim.climb.t = 0.0;
                     anim.climb.fromX = ca.fromHeartX * TILE;
                     anim.climb.fromY = ca.fromHeartY * TILE;
@@ -325,7 +327,7 @@ int main(int argc, char** argv) {
                                 turns.end());
                 }
                 game.climbAnims.clear();
-                if (!sameArena && anim.climb.owner == &game.player) anim.climb.owner = nullptr;
+                if (!sameArena) camInit = false; // the view jumps with the player to the new arena
 
                 // Save the old cell minus the new cell, so drawing can slide the robot into its new cell.
                 int dx = pOldX - game.player.myX, dy = pOldY - game.player.myY;

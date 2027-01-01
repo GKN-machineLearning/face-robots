@@ -254,10 +254,10 @@ ClimbPose climbPose(const Game& g, const AnimState& anim, const Robot* R) {
     bool horiz = c.dirX != 0;
     if (c.blocked) {
         // No room to climb: flip part way toward the wall, then back (browser partialMove 0.8..0.99).
-        const float partial = 0.9f;
+        const float partial = c.partial;
         double q = prog < 0.5 ? prog * 2.0 : (1.0 - prog) * 2.0;
         q = std::sin(q * HALF_PI); // easeOutSine, the fabric.js default
-        float s = 1.0f - 2.0f * partial * (float)q;
+        float s = 1.0f - (1.0f + partial) * (float)q;
         p.cx = p.newCx + c.dirX * partial * (float)q * TILE;
         p.cy = p.newCy + c.dirY * partial * (float)q * TILE;
         if (horiz) p.scaleX = s;

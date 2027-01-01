@@ -123,7 +123,6 @@ void Game::rebuildGameGrid() {
 void Game::enterArena(Landscape* L, bool spawnNewEnemy) {
     land = L;
     rebuildGameGrid();
-    if (player.alive && !player.dead) updateGrid(player, false);
     enemy = Robot();
     enemyExists = false;
     enemyRespawnIn = 0;
@@ -150,7 +149,7 @@ int Game::findEntryCoord(Landscape& L, bool horizontalMove, int guess, int sizeA
     return guess;
 }
 
-void Game::leaveArena(int dirX, int dirY) {
+void Game::leaveArena(int dirX, int dirY, bool viaLadder, int ladderX, int ladderY) {
     if (!land) return;
     updateGrid(player, true);
     if (enemyExists) {
@@ -160,6 +159,7 @@ void Game::leaveArena(int dirX, int dirY) {
     }
     int oldH = numPiecesY, oldW = numPiecesX;
     int oldAbsAlong = (dirX != 0) ? (player.myY + player.minY) : (player.myX + player.minX);
+    int keptMovX = player.movX, keptMovY = player.movY;
     long long newSeed;
     if (dirX == 1) newSeed = curSeed + SEED_JUMP_X;
     else if (dirX == -1) newSeed = curSeed - SEED_JUMP_X;
@@ -191,12 +191,56 @@ void Game::leaveArena(int dirX, int dirY) {
         player.myX = col - player.minX;
         player.myY = numPiecesY - player.minY;
     }
+    // A ladder carries the robot into the new arena: as in the browser game it flips over the
+    // edge and lands a random few squares inside, past the edge it came in from.
+    float fromHeartX = 0.0f, fromHeartY = 0.0f;
+    if (viaLadder) {
+        int in = player.gridSize + (int)fxRng.seededRandom(2, 10);
+        if (dirX == 1) {
+            fromHeartX = -player.maxX - 1 + player.heartX + 0.5f;
+            fromHeartY = player.myY + player.heartY + 0.5f;
+            player.myX = in - ladderX;
+            player.myX = std::max(-player.minX, std::min(player.myX, numPiecesX - 1 - player.maxX));
+        } else if (dirX == -1) {
+            fromHeartX = numPiecesX - player.minX + player.heartX + 0.5f;
+            fromHeartY = player.myY + player.heartY + 0.5f;
+            player.myX = (numPiecesX - 1 - in) - ladderX;
+            player.myX = std::max(-player.minX, std::min(player.myX, numPiecesX - 1 - player.maxX));
+        } else if (dirY == 1) {
+            fromHeartX = player.myX + player.heartX + 0.5f;
+            fromHeartY = -player.maxY - 1 + player.heartY + 0.5f;
+            player.myY = in - ladderY;
+            player.myY = std::max(-player.minY, std::min(player.myY, numPiecesY - 1 - player.maxY));
+        } else {
+            fromHeartX = player.myX + player.heartX + 0.5f;
+            fromHeartY = numPiecesY - player.minY + player.heartY + 0.5f;
+            player.myY = (numPiecesY - 1 - in) - ladderY;
+            player.myY = std::max(-player.minY, std::min(player.myY, numPiecesY - 1 - player.maxY));
+        }
+    }
     player.justArrived = true;
-    player.movX = 0;
-    player.movY = 0;
+    if (viaLadder) {
+        player.movX = keptMovX;
+        player.movY = keptMovY;
+    } else {
+        player.movX = 0;
+        player.movY = 0;
+    }
     player.hasWillMove = false;
     player.willRotate = 0;
+    if (viaLadder) extractFromOverlap(player, 20);
     updateGrid(player, false);
+    if (viaLadder) {
+        ClimbAnim ca;
+        ca.owner = &player;
+        ca.dirX = dirX;
+        ca.dirY = dirY;
+        ca.blocked = false;
+        ca.fromHeartX = fromHeartX;
+        ca.fromHeartY = fromHeartY;
+        ca.seq = ++climbSeq;
+        climbAnims.push_back(ca);
+    }
     setupWeapons(player);
     updateSpeed(player);
 
@@ -1173,9 +1217,28 @@ bool Game::changeTestShape(const std::string& kind) {
     bool designOk = true;
     if (kind == "motor") t = designEnemyMotor(fxRng);
     else if (kind == "spring") t = designEnemy(fxRng, true, "");
-    else if (kind == "blinder" || kind == "scrambler" || kind == "ladder" || kind == "crystal")
+    else if (kind == "blinder" || kind == "scrambler" || kind == "crystal")
         t = designEnemy(fxRng, false, kind);
-    else designOk = false;
+    else if (kind == "ladder") {
+        // Fixed test shape: the default 3x3 robot (heart in the middle, knife below) with a
+        // ladder on each side, pointing out.
+        //   .  L  .  .  .
+        //   .  w  w  w  .
+        //   L  w  h  w  L
+        //   .  w  w  w  .
+        //   .  L  k  .  .
+        t.cells.assign(5, std::vector<std::string>(5));
+        for (int x = 1; x <= 3; x++)
+            for (int y = 1; y <= 3; y++) t.cells[x][y] = "wall";
+        t.cells[2][2] = "heart";
+        t.heartX = 2;
+        t.heartY = 2;
+        t.cells[2][4] = "knife";
+        t.cells[2][0] = "ladder";
+        t.cells[0][2] = "ladder";
+        t.cells[4][2] = "ladder";
+        t.cells[1][4] = "ladder";
+    } else designOk = false;
     int size = designOk ? (int)t.cells.size() : 0;
     if (size <= 0) return false;
 
@@ -1696,10 +1759,19 @@ bool Game::tryClimb(Robot& R) {
         ca.dirX = px;
         ca.dirY = py;
         ca.blocked = blocked;
+        if (blocked) ca.partial = (float)fxRng.seededRandomDouble(0.8, 0.99);
         ca.fromHeartX = oldHeartCX;
         ca.fromHeartY = oldHeartCY;
         ca.seq = ++climbSeq;
         climbAnims.push_back(ca);
+    };
+    // A blocked climb flips part way and back. Stop the robot so it flips once and waits
+    // for the next move key (as in the browser game, where the ladder loses its target).
+    auto blockedClimb = [&]() {
+        recordClimb(true);
+        R.movX = R.movY = 0;
+        R.hasWillMove = false;
+        if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
     };
     // Find the first stone cell along the travel direction (the ladder's own cell
     // can be stone after a climb, or the cell just in front of the ladder).
@@ -1719,11 +1791,10 @@ bool Game::tryClimb(Robot& R) {
     if (!inArena(wx, wy)) {
         // The stone strip reaches the edge of the arena: climb into the next world.
         if (!R.isEnemy && inArena(R.myX + R.heartX, R.myY + R.heartY)) {
-            leaveArena(px, py);
+            leaveArena(px, py, true, lx, ly);
             return true;
         }
-        recordClimb(true);
-        if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
+        blockedClimb();
         return true;
     }
     if (gameGrid[wx][wy] == nullptr) {
@@ -1763,13 +1834,11 @@ bool Game::tryClimb(Robot& R) {
         R.myX = oldMyX;
         R.myY = oldMyY;
         updateGrid(R, false);
-        recordClimb(true);
-        if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
+        blockedClimb();
         return true;
     }
     // No floor beyond the wall (blocked by a robot or collectable): flip back.
-    recordClimb(true);
-    if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
+    blockedClimb();
     return true;
 }
 

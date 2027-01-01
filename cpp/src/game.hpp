@@ -110,6 +110,7 @@ struct Game {
         Robot* owner = nullptr;
         int dirX = 0, dirY = 0;      // travel direction
         bool blocked = false;        // no room to climb: flip part way and back
+        float partial = 0.9f;        // blocked climb: part of the way it flips (0.8..0.99)
         float fromHeartX = 0.0f, fromHeartY = 0.0f; // pre-climb heart center, in arena cells
         long long seq = 0;
     };
@@ -135,7 +136,9 @@ struct Game {
     bool inArena(int x, int y) const { return x >= 0 && y >= 0 && x < numPiecesX && y < numPiecesY; }
     void enterArena(Landscape* L, bool spawnNewEnemy);
     void recordChanged(Block* obstacle);
-    void leaveArena(int dirX, int dirY);
+    // Move to the next arena. Walking off the edge arrives outside the new arena (press move to
+    // enter it). A ladder climb (viaLadder) lands inside the new arena and records the flip.
+    void leaveArena(int dirX, int dirY, bool viaLadder = false, int ladderX = 0, int ladderY = 0);
     int findEntryCoord(Landscape& L, bool horizontalMove, int guess, int sizeAlong);
     void descendStairs();
     void restartAfterDeath();
@@ -186,7 +189,7 @@ struct Game {
     void flyAway(const Block* src, int ax, int ay);
     void collectBlock(Robot& R, Block* c);
     int addTestCollectables(); // test mode: scatter a few collectables near the player
-    bool changeTestShape(const std::string& kind); // test mode: new random shape with a special block
+    bool changeTestShape(const std::string& kind); // test mode: shape with a special block (L: fixed 3x3 with ladders)
     void toggleTestMode();
     void applyMagic(Block* magic, Block* otherB);
     bool connectedToHeart(Robot& R, int skipX, int skipY) const;

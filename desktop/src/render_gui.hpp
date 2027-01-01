@@ -59,6 +59,7 @@ struct AnimState {
         const Robot* owner = nullptr;
         int dirX = 0, dirY = 0;                  // travel direction
         bool blocked = false;                    // no room: flip part way and back
+        float partial = 0.9f;                    // blocked: part of the way it flips
         double t = 0.0;                          // seconds since the climb tick started
         float fromX = 0.0f, fromY = 0.0f;        // pre-climb heart center, world pixels
     } climb;
