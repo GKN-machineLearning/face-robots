@@ -1661,7 +1661,9 @@ void Game::flipRobot(Robot& R, int dirX, int dirY) {
 // Climb over a wall with a ladder (port of ladder.js flipOwner / confirmClimb).
 // The robot moves in the ladder's pointing direction when the ladder is pressed
 // against landscape stone (or rests on it after a climb). It ends up on the other
-// side of the wall, mirrored, with the ladder still on the wall cell.
+// side of the wall, mirrored, with the ladder still on the wall cell. If the wall
+// reaches the edge of the arena, the player climbs into the next world. If there
+// is no room, the robot stays put and the front end plays the flip part way and back.
 bool Game::tryClimb(Robot& R) {
     if (R.movX == 0 && R.movY == 0) return false;
     int lx = -1, ly = -1;
@@ -1680,11 +1682,24 @@ bool Game::tryClimb(Robot& R) {
 
     const int px = R.movX, py = R.movY;
     const int ladAbsX = R.myX + lx, ladAbsY = R.myY + ly;
+    const float oldHeartCX = R.myX + R.heartX + 0.5f;
+    const float oldHeartCY = R.myY + R.heartY + 0.5f;
 
     auto isStone = [&](int x, int y) {
         if (!inArena(x, y)) return false;
         Block* b = gameGrid[x][y];
         return b != nullptr && b->owner == nullptr && !b->collectable;
+    };
+    auto recordClimb = [&](bool blocked) {
+        ClimbAnim ca;
+        ca.owner = &R;
+        ca.dirX = px;
+        ca.dirY = py;
+        ca.blocked = blocked;
+        ca.fromHeartX = oldHeartCX;
+        ca.fromHeartY = oldHeartCY;
+        ca.seq = ++climbSeq;
+        climbAnims.push_back(ca);
     };
     // Find the first stone cell along the travel direction (the ladder's own cell
     // can be stone after a climb, or the cell just in front of the ladder).
@@ -1695,13 +1710,23 @@ bool Game::tryClimb(Robot& R) {
         wy += py;
         if (!isStone(wx, wy)) return false;
     }
-    // Skip the wall strip and find the first free cell beyond it.
+    // Skip the wall strip and find the first cell beyond it.
     int guard = 0;
     while (isStone(wx, wy) && guard++ < 64) {
         wx += px;
         wy += py;
     }
-    if (inArena(wx, wy) && gameGrid[wx][wy] == nullptr) {
+    if (!inArena(wx, wy)) {
+        // The stone strip reaches the edge of the arena: climb into the next world.
+        if (!R.isEnemy && inArena(R.myX + R.heartX, R.myY + R.heartY)) {
+            leaveArena(px, py);
+            return true;
+        }
+        recordClimb(true);
+        if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
+        return true;
+    }
+    if (gameGrid[wx][wy] == nullptr) {
         // wx,wy = first free cell; the ladder lands on the last wall cell before it.
         int lastX = wx - px, lastY = wy - py;
         int n = R.gridSize;
@@ -1729,6 +1754,7 @@ bool Game::tryClimb(Robot& R) {
             recomputeBounds(R);
             setupWeapons(R);
             updateSpeed(R);
+            recordClimb(false);
             if (!R.isEnemy) setMessage("You climbed over the wall!", "green", 6);
             return true;
         }
@@ -1737,10 +1763,12 @@ bool Game::tryClimb(Robot& R) {
         R.myX = oldMyX;
         R.myY = oldMyY;
         updateGrid(R, false);
+        recordClimb(true);
         if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
         return true;
     }
-    // No floor beyond the wall (arena edge or too thick): blocked.
+    // No floor beyond the wall (blocked by a robot or collectable): flip back.
+    recordClimb(true);
     if (!R.isEnemy) setMessage("No room to climb!", "red", 8);
     return true;
 }
@@ -1805,6 +1833,7 @@ void Game::tick() {
     if (paused) return;
     armSlides.clear();
     turnAnims.clear();
+    climbAnims.clear();
     ticks++;
     if (messageTimer > 0) {
         messageTimer--;

@@ -103,6 +103,19 @@ struct Game {
     std::vector<TurnAnim> turnAnims; // turns since the last tick (a front end may clear it)
     long long turnSeq = 0;
 
+    // Record of a ladder climb, for graphical versions (the terminal ignores it).
+    // The robot's grid is already flipped and moved when this is recorded; the front end
+    // plays the flip from the old pose (fromHeartX/fromHeartY) to the new pose over one tick.
+    struct ClimbAnim {
+        Robot* owner = nullptr;
+        int dirX = 0, dirY = 0;      // travel direction
+        bool blocked = false;        // no room to climb: flip part way and back
+        float fromHeartX = 0.0f, fromHeartY = 0.0f; // pre-climb heart center, in arena cells
+        long long seq = 0;
+    };
+    std::vector<ClimbAnim> climbAnims; // climbs since the last tick (a front end may clear it)
+    long long climbSeq = 0;
+
     // Record that the player came down the stairs into a new arena, for graphical versions
     // (the terminal ignores it). x/y are the center of the stairs the player came out of, in cells.
     struct StairArrival {

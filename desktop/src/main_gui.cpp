@@ -197,6 +197,7 @@ int main(int argc, char** argv) {
     };
     std::vector<AnimState::Turn> turns; // turns that are playing (robot turn, then face spin back)
     long long lastTurnSeq = game.turnSeq;
+    long long lastClimbSeq = game.climbSeq;
 
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
@@ -235,6 +236,7 @@ int main(int argc, char** argv) {
             turns.erase(std::remove_if(turns.begin(), turns.end(),
                                        [&](const AnimState::Turn& t) { return t.owner == &game.player; }),
                         turns.end());
+            if (anim.climb.owner == &game.player) anim.climb.owner = nullptr;
         }
         if (anim.stair.owner && !game.paused) {
             anim.stair.t += dt;
@@ -305,8 +307,27 @@ int main(int argc, char** argv) {
                 }
                 game.turnAnims.clear();
 
-                // Save the old cell minus the new cell, so drawing can slide the robot into its new cell.
+                // Climb flips that happened in this tick (a blocked climb flips part way and back).
                 bool sameArena = seedBefore == game.curSeed;
+                for (const Game::ClimbAnim& ca : game.climbAnims) {
+                    if (ca.seq <= lastClimbSeq) continue;
+                    lastClimbSeq = ca.seq;
+                    if (!sameArena) continue; // arena changed: the old pose is in the old arena
+                    anim.climb.owner = ca.owner;
+                    anim.climb.dirX = ca.dirX;
+                    anim.climb.dirY = ca.dirY;
+                    anim.climb.blocked = ca.blocked;
+                    anim.climb.t = 0.0;
+                    anim.climb.fromX = ca.fromHeartX * TILE;
+                    anim.climb.fromY = ca.fromHeartY * TILE;
+                    turns.erase(std::remove_if(turns.begin(), turns.end(),
+                                               [&](const AnimState::Turn& t) { return t.owner == ca.owner; }),
+                                turns.end());
+                }
+                game.climbAnims.clear();
+                if (!sameArena && anim.climb.owner == &game.player) anim.climb.owner = nullptr;
+
+                // Save the old cell minus the new cell, so drawing can slide the robot into its new cell.
                 int dx = pOldX - game.player.myX, dy = pOldY - game.player.myY;
                 bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= 2 && std::abs(dy) <= 2;
                 anim.playerFromDx = okPlayer ? dx : 0;
@@ -350,6 +371,12 @@ int main(int argc, char** argv) {
                         turns.end());
         }
         anim.turns = turns;
+
+        // Climb flip plays over one tick. Pausing freezes it.
+        if (anim.climb.owner && !game.paused) {
+            anim.climb.t += dt;
+            if (anim.climb.t >= game.tickSeconds) anim.climb.owner = nullptr;
+        }
 
         // Camera: follow the player's drawn heart (or the edit cursor), keep the view inside the arena.
         int W = GetScreenWidth(), H = GetScreenHeight();

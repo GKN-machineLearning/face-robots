@@ -51,6 +51,17 @@ struct AnimState {
         float fromX = 0.0f, fromY = 0.0f; // start of the drawn heart center, world pixels
         float toX = 0.0f, toY = 0.0f;     // end of the drawn heart center, world pixels
     } stair;
+
+    // The player climbs over a wall with a ladder. As in the browser game, the robot slides
+    // along the travel direction and flips (mirrors) across the other axis over one tick.
+    // A blocked climb flips part way toward the wall and back.
+    struct Climb {
+        const Robot* owner = nullptr;
+        int dirX = 0, dirY = 0;                  // travel direction
+        bool blocked = false;                    // no room: flip part way and back
+        double t = 0.0;                          // seconds since the climb tick started
+        float fromX = 0.0f, fromY = 0.0f;        // pre-climb heart center, world pixels
+    } climb;
 };
 
 // Drawn center (world pixels) of a robot's heart cell, with slide and turn animation. The camera uses it.
@@ -70,13 +81,14 @@ struct GuiRenderer {
 
 private:
     void drawWorld(const Game& g, const AnimState& anim, float camX, float camY, int screenW, int screenH) const;
-    void drawCell(const Block* b, float sx, float sy, float extraRotation = 0.0f, float scale = 1.0f) const;
+    void drawCell(const Block* b, float sx, float sy, float extraRotation = 0.0f, float scale = 1.0f,
+                  bool flipX = false, bool flipY = false, float squashX = 1.0f, float squashY = 1.0f) const;
     void drawFace(const Game& g, const AnimState& anim, const Robot& R, float camX, float camY) const;
     void drawHud(const Game& g, int screenW, int screenH) const;
 
     // Draw texture "id" centered at (cx, cy), scaled to w x h pixels, rotated clockwise by rotation degrees.
     void sprite(const std::string& id, float cx, float cy, float w, float h, float rotation = 0.0f,
-                Color tint = WHITE) const;
+                Color tint = WHITE, bool flipX = false, bool flipY = false) const;
     // Text with a black shadow, so it stays readable over the grass.
     static void label(const char* text, float x, float y, float size, Color color);
 };

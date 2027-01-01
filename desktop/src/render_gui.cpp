@@ -107,6 +107,7 @@ std::string blockSpriteId(const Block* b) {
 
 // Pixel offset that pulls a robot back toward its old cell while the current tick plays.
 void robotDrawOffset(const Game& g, const AnimState& anim, const Robot* R, float& ox, float& oy) {
+    if (R && anim.climb.owner == R) return; // the climb animation sets the whole pose
     float inv = 1.0f - anim.alpha;
     if (R == &g.player) {
         ox += anim.playerFromDx * inv * TILE;
@@ -231,6 +232,68 @@ void applyStair(const AnimState& anim, const Robot* R, float camX, float camY, f
     scale = sp.scale;
 }
 
+// Drawn pose of a robot during the ladder climb flip (all zero when no climb is playing).
+struct ClimbPose {
+    bool active = false;
+    float newCx = 0.0f, newCy = 0.0f;   // post-climb heart center, world pixels
+    float cx = 0.0f, cy = 0.0f;         // drawn heart center, world pixels
+    float scaleX = 1.0f, scaleY = 1.0f; // flip scale; negative mirrors that axis
+    bool flipX = false, flipY = false;
+};
+
+ClimbPose climbPose(const Game& g, const AnimState& anim, const Robot* R) {
+    ClimbPose p;
+    if (!anim.climb.owner || R != anim.climb.owner) return p;
+    const AnimState::Climb& c = anim.climb;
+    p.active = true;
+    p.newCx = (R->myX + R->heartX + 0.5f) * TILE;
+    p.newCy = (R->myY + R->heartY + 0.5f) * TILE;
+    const double dur = g.tickSeconds > 0.0 ? g.tickSeconds : 0.16;
+    const double HALF_PI = 1.5707963267948966;
+    double prog = std::max(0.0, std::min(1.0, c.t / dur));
+    bool horiz = c.dirX != 0;
+    if (c.blocked) {
+        // No room to climb: flip part way toward the wall, then back (browser partialMove 0.8..0.99).
+        const float partial = 0.9f;
+        double q = prog < 0.5 ? prog * 2.0 : (1.0 - prog) * 2.0;
+        q = std::sin(q * HALF_PI); // easeOutSine, the fabric.js default
+        float s = 1.0f - 2.0f * partial * (float)q;
+        p.cx = p.newCx + c.dirX * partial * (float)q * TILE;
+        p.cy = p.newCy + c.dirY * partial * (float)q * TILE;
+        if (horiz) p.scaleX = s;
+        else p.scaleY = s;
+    } else {
+        // Climb: slide from the old cell to the new cell while flipping across the other axis.
+        double e = std::sin(prog * HALF_PI);
+        float s = 2.0f * (float)e - 1.0f;
+        p.cx = c.fromX + (p.newCx - c.fromX) * (float)e;
+        p.cy = c.fromY + (p.newCy - c.fromY) * (float)e;
+        if (horiz) p.scaleX = s;
+        else p.scaleY = s;
+    }
+    p.flipX = p.scaleX < 0.0f;
+    p.flipY = p.scaleY < 0.0f;
+    return p;
+}
+
+// Move a drawn cell for the climb flip: scale its offset from the heart across the flip axis
+// and squash the sprite on that axis. flipX/flipY tell drawCell to mirror the sprite.
+void applyClimb(const Game& g, const AnimState& anim, const Robot* R, float camX, float camY, float& sx,
+                float& sy, bool& flipX, bool& flipY, float& squashX, float& squashY) {
+    ClimbPose cp = climbPose(g, anim, R);
+    if (!cp.active) return;
+    float cxw = sx + TILE * 0.5f + camX;
+    float cyw = sy + TILE * 0.5f + camY;
+    float dx = (cxw - cp.newCx) * cp.scaleX;
+    float dy = (cyw - cp.newCy) * cp.scaleY;
+    sx = cp.cx + dx - camX - TILE * 0.5f;
+    sy = cp.cy + dy - camY - TILE * 0.5f;
+    flipX = cp.flipX;
+    flipY = cp.flipY;
+    squashX = std::fabs(cp.scaleX);
+    squashY = std::fabs(cp.scaleY);
+}
+
 } // namespace
 
 bool GuiRenderer::load(const std::string& imagesDir) {
@@ -263,10 +326,22 @@ const Texture2D* GuiRenderer::get(const std::string& id) const {
 }
 
 void GuiRenderer::sprite(const std::string& id, float cx, float cy, float w, float h, float rotation,
-                         Color tint) const {
+                         Color tint, bool flipX, bool flipY) const {
     const Texture2D* t = get(id);
     if (!t) return;
+    if (w < 0.0f) w = 0.0f;
+    if (h < 0.0f) h = 0.0f;
+    if (w < 0.5f || h < 0.5f) return; // fully squashed by a flip in progress
     Rectangle src{0.0f, 0.0f, (float)t->width, (float)t->height};
+    // raylib flips a texture on a negative source width (not height). A vertical flip is a
+    // horizontal flip plus a half turn, so the sprite can mirror on either axis.
+    if (flipX && flipY) {
+        rotation += 180.0f;
+    } else if (flipX || flipY) {
+        src.x = (float)t->width;
+        src.width = -(float)t->width;
+        if (flipY) rotation += 180.0f;
+    }
     Rectangle dst{cx, cy, w, h};
     DrawTexturePro(*t, src, dst, {w * 0.5f, h * 0.5f}, rotation, tint);
 }
@@ -277,7 +352,8 @@ void GuiRenderer::label(const char* text, float x, float y, float size, Color co
     DrawTextEx(font, text, {x, y}, size, 1.0f, color);
 }
 
-void GuiRenderer::drawCell(const Block* b, float sx, float sy, float extraRotation, float scale) const {
+void GuiRenderer::drawCell(const Block* b, float sx, float sy, float extraRotation, float scale,
+                           bool flipX, bool flipY, float squashX, float squashY) const {
     float cx = sx + TILE * 0.5f, cy = sy + TILE * 0.5f;
     Color tint = WHITE;
     if (b->type == "obstacle") {
@@ -287,7 +363,10 @@ void GuiRenderer::drawCell(const Block* b, float sx, float sy, float extraRotati
         unsigned char k = (unsigned char)(105 + 150 * ratio);
         tint = Color{k, k, k, 255};
     }
-    sprite(blockSpriteId(b), cx, cy, TILE * scale, TILE * scale, pointRotation(b) + extraRotation, tint);
+    // A mirrored sprite needs the opposite rotation: mirror(R(a)) = R(-a)(mirror).
+    float rot = pointRotation(b) + extraRotation;
+    if (flipX != flipY) rot = -rot;
+    sprite(blockSpriteId(b), cx, cy, TILE * scale * squashX, TILE * scale * squashY, rot, tint, flipX, flipY);
     if (b->owner && b->owner->isEnemy && !b->owner->born)
         DrawRectangle((int)sx, (int)sy, (int)TILE, (int)TILE, Color{255, 0, 0, 70});
 }
@@ -318,6 +397,13 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     if (sp.active) {
         // On the stairs: the face turns and shrinks with the robot, at the drawn heart center.
         sprite(face, sp.cx - camX, sp.cy - camY, TILE * sp.scale, TILE * 1.5f * sp.scale, sp.angle);
+        return;
+    }
+    ClimbPose cp = climbPose(g, anim, &R);
+    if (cp.active) {
+        // Climbing: the face flips and squashes with the robot, at the drawn heart center.
+        sprite(face, cp.cx - camX, cp.cy - camY, TILE * std::fabs(cp.scaleX),
+               TILE * 1.5f * std::fabs(cp.scaleY), 0.0f, WHITE, cp.flipX, cp.flipY);
         return;
     }
     float ox = 0.0f, oy = 0.0f;
@@ -406,10 +492,13 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
             }
             if (isSlidingArmBlock(b)) continue;
             float bx = sx, by = sy, brot = 0.0f, bscale = 1.0f;
+            bool bflipX = false, bflipY = false;
+            float bsqX = 1.0f, bsqY = 1.0f;
             robotDrawOffset(g, anim, b->owner, bx, by);
             applyStair(anim, b->owner, camX, camY, bx, by, brot, bscale);
+            applyClimb(g, anim, b->owner, camX, camY, bx, by, bflipX, bflipY, bsqX, bsqY);
             applyTurn(g, anim, b->owner, camX, camY, bx, by, brot);
-            drawCell(b, bx, by, brot, bscale);
+            drawCell(b, bx, by, brot, bscale, bflipX, bflipY, bsqX, bsqY);
         }
     }
 
@@ -559,8 +648,9 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
             "Goal: destroy the enemy heart, or touch the star.",
             "A ladder (H) lets you cross a wall: stand next to",
             "stone with a ladder pointing at it, then move into",
-            "the wall. Blue squares are stairs: stand on them",
-            "and press Enter.",
+            "the wall. If the wall is at the arena edge, you",
+            "climb into the next world. Blue squares are stairs:",
+            "stand on them and press Enter.",
         };
         const int nl = (int)(sizeof(lines) / sizeof(lines[0]));
         float boxW = std::min((float)W - 60.0f, 860.0f);
@@ -579,6 +669,12 @@ void drawnHeartCenter(const Game& g, const AnimState& anim, const Robot& R, floa
     if (sp.active) {
         outX = sp.cx;
         outY = sp.cy;
+        return;
+    }
+    ClimbPose cp = climbPose(g, anim, &R);
+    if (cp.active) {
+        outX = cp.cx;
+        outY = cp.cy;
         return;
     }
     RobotPose pose = robotPose(g, anim, &R);

@@ -60,10 +60,19 @@ void Game::handleCollision(Robot& R, Block* myB, Block* otherB, std::vector<Bloc
     bool otherPointedAtMe = (otherB->pointX == -R.movX && otherB->pointY == -R.movY);
     bool mePointedAtOther = (myB->pointX == R.movX && myB->pointY == R.movY);
 
+    // A robot that just arrived from another arena breaks through the first layer of stone.
+    int saveForward = myB->forwardStrength, saveSide = myB->sideStrength;
+    if (R.justArrived) {
+        myB->forwardStrength = 9999;
+        myB->sideStrength = 9999;
+    }
+
     bool otherDestroyed =
         destroyedBy(otherB, myB, mePointedAtOther, otherPointedAtMe, modified, destroyed, collected);
     bool thisDestroyed =
         destroyedBy(myB, otherB, otherPointedAtMe, mePointedAtOther, modified, destroyed, collected);
+    myB->forwardStrength = saveForward;
+    myB->sideStrength = saveSide;
 
     // As in the JS game: the robot stops unless it destroyed the block in its way.
     // Partial damage still counts, but the robot bounces back.
@@ -137,6 +146,8 @@ bool Game::checkCollision(Robot& R) {
             }
         }
     }
+
+    R.justArrived = false;
 
     if (R.jumpedBack) {
         for (Block* b : modified) {
