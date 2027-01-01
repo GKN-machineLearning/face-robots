@@ -60,6 +60,7 @@ struct Game {
     long long ticks = 0;
     bool paused = false;
     bool showHelp = false;
+    bool testMode = false; // enemy frozen; T toggles, letters change the player's test shape
     std::string worldLabel() const;
 
     // Stairs.
@@ -172,6 +173,8 @@ struct Game {
     void flyAway(const Block* src, int ax, int ay);
     void collectBlock(Robot& R, Block* c);
     int addTestCollectables(); // test mode: scatter a few collectables near the player
+    bool changeTestShape(const std::string& kind); // test mode: new random shape with a special block
+    void toggleTestMode();
     void applyMagic(Block* magic, Block* otherB);
     bool connectedToHeart(Robot& R, int skipX, int skipY) const;
 

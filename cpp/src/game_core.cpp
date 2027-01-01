@@ -60,6 +60,7 @@ void Game::newGame(const GameOptions& opt) {
     gameTime = 0.0;
     ticks = 0;
     paused = false;
+    testMode = false;
 
     getNearLandscape(startSeed);
     land = &nearWorld[startSeed];
@@ -1130,7 +1131,15 @@ void Game::flyAway(const Block* src, int ax, int ay) {
     collectableCount++;
 }
 
+void Game::toggleTestMode() {
+    if (paused) return;
+    testMode = !testMode;
+    if (testMode) setMessage("Test mode ON: enemy frozen. T again to exit.", "cyan", 12);
+    else setMessage("Test mode OFF.", "green", 6);
+}
+
 int Game::addTestCollectables() {
+    if (!testMode || paused) return 0;
     if (!land || numPiecesX <= 0 || numPiecesY <= 0) return 0;
     static const char* kTypes[] = {"knife", "spring", "crystal", "blinder", "ladder"};
     const int kCount = (int)(sizeof(kTypes) / sizeof(kTypes[0]));
@@ -1154,6 +1163,112 @@ int Game::addTestCollectables() {
     if (added > 0) setMessage("Test collectables added: " + std::to_string(added), "cyan", 8);
     else setMessage("No free floor for test collectables.", "red", 6);
     return added;
+}
+
+// Test mode: replace the player's shape with a random enemy-style design that contains the given
+// special block. The new shape goes on the nearest free floor so it never overlaps another block.
+bool Game::changeTestShape(const std::string& kind) {
+    if (!testMode || paused || !land || !player.alive || player.dead) return false;
+    EnemyTemplate t;
+    bool designOk = true;
+    if (kind == "motor") t = designEnemyMotor(fxRng);
+    else if (kind == "spring") t = designEnemy(fxRng, true, "");
+    else if (kind == "blinder" || kind == "scrambler" || kind == "ladder" || kind == "crystal")
+        t = designEnemy(fxRng, false, kind);
+    else designOk = false;
+    int size = designOk ? (int)t.cells.size() : 0;
+    if (size <= 0) return false;
+
+    // Old shape: keep its blocks alive for now, but lift them off the arena grid.
+    std::vector<std::vector<Block*>> oldGrid = player.grid;
+    int oldMyX = player.myX, oldMyY = player.myY;
+    int oldHX = player.myX + player.heartX, oldHY = player.myY + player.heartY;
+    auto restoreOld = [&]() {
+        for (int x = 0; x < player.gridSize; x++) {
+            for (int y = 0; y < player.gridSize; y++) {
+                Block* b = player.grid[x][y];
+                if (!b) continue;
+                int gx = oldMyX + x, gy = oldMyY + y;
+                if (inArena(gx, gy)) gameGrid[gx][gy] = b;
+            }
+        }
+    };
+    updateGrid(player, true);
+
+    int tmplHX = std::max(0, std::min(t.heartX, size - 1));
+    int tmplHY = std::max(0, std::min(t.heartY, size - 1));
+    auto fits = [&](int ax, int ay) {
+        for (int x = 0; x < size; x++) {
+            for (int y = 0; y < size; y++) {
+                if (t.cells[x][y].empty()) continue;
+                int gx = ax + x, gy = ay + y;
+                if (!inArena(gx, gy) || gameGrid[gx][gy] != nullptr) return false;
+            }
+        }
+        return true;
+    };
+    // Nearest free spot to the old heart cell: search rings of growing radius.
+    int bestX = 0, bestY = 0;
+    bool found = false;
+    int maxR = std::max(numPiecesX, numPiecesY) + size;
+    for (int r = 0; r <= maxR && !found; r++) {
+        for (int dx = -r; dx <= r && !found; dx++) {
+            for (int dy = -r; dy <= r && !found; dy++) {
+                if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                int ax = oldHX - tmplHX + dx, ay = oldHY - tmplHY + dy;
+                if (fits(ax, ay)) { bestX = ax; bestY = ay; found = true; }
+            }
+        }
+    }
+    if (!found) {
+        restoreOld();
+        setMessage("No room for a new test shape.", "red", 8);
+        return false;
+    }
+
+    // Drop the old blocks.
+    for (const auto& row : oldGrid)
+        for (Block* b : row)
+            if (b) { b->destroyed = true; garbage.push_back(b); }
+
+    // Build the new shape.
+    player.movX = player.movY = 0;
+    player.hasWillMove = false;
+    player.willRotate = 0;
+    player.isEditing = false;
+    player.stairsHere = nullptr;
+    player.blindTimer = 0;
+    player.scrambleTimer = 0;
+    player.gridSize = size;
+    player.grid.assign(size, std::vector<Block*>(size, nullptr));
+    player.totalNumBlocks = 0;
+    player.heart = nullptr;
+    player.heartX = tmplHX;
+    player.heartY = tmplHY;
+    player.myX = bestX;
+    player.myY = bestY;
+    for (int x = 0; x < size; x++) {
+        for (int y = 0; y < size; y++) {
+            const std::string& type = t.cells[x][y];
+            if (type.empty()) continue;
+            Block* b = makeBlock(type, &player, x, y);
+            player.grid[x][y] = b;
+            if (b->heart) {
+                player.heart = b;
+                player.heartX = x;
+                player.heartY = y;
+            }
+            player.totalNumBlocks++;
+        }
+    }
+    recomputeBounds(player);
+    calculatePoints(player);
+    shrink(player);
+    setupWeapons(player);
+    updateSpeed(player);
+    updateGrid(player, false);
+    setMessage("Test shape: " + kind, "cyan", 8);
+    return true;
 }
 
 void Game::collectBlock(Robot& R, Block* c) {
@@ -1273,6 +1388,7 @@ void Game::restartAfterDeath() {
     enemyRespawnIn = 0;
     pendingEnemyKill = false;
     enemyKilledReal = false;
+    testMode = false;
 
     getNearLandscape(startSeed);
     land = &nearWorld[startSeed];
@@ -1699,7 +1815,7 @@ void Game::tick() {
     }
     if (player.blindTimer > 0) player.blindTimer--;
     if (player.scrambleTimer > 0) player.scrambleTimer--;
-    if (enemyExists) {
+    if (enemyExists && !testMode) {
         if (enemy.blindTimer > 0) enemy.blindTimer--;
         if (enemy.scrambleTimer > 0) enemy.scrambleTimer--;
         if (enemy.aiMotorCooldown > 0 && !enemy.isThief) enemy.aiMotorCooldown--;
@@ -1725,7 +1841,8 @@ void Game::tick() {
         }
     }
 
-    if (enemyExists && enemy.alive && !enemy.dead && !pendingPlayerRestart && !pendingEnemyKill) {
+    // Test mode freezes the enemy: no AI, no movement, no respawn countdown.
+    if (!testMode && enemyExists && enemy.alive && !enemy.dead && !pendingPlayerRestart && !pendingEnemyKill) {
         if (enemy.isThief) thiefThink(enemy);
         else enemyThink(enemy);
         if (enemyExists && enemy.alive && !enemy.dead) robotStep(enemy);
@@ -1771,7 +1888,7 @@ void Game::tick() {
             enemyRespawnIn = noEnemyMode ? 0 : (pendingThief ? 1 : 1);
         }
     }
-    if (enemyRespawnIn > 0 && !enemyExists) {
+    if (enemyRespawnIn > 0 && !enemyExists && !testMode) {
         enemyRespawnIn--;
         if (enemyRespawnIn == 0 && !noEnemyMode) {
             if (pendingThief) {

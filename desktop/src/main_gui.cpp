@@ -27,6 +27,14 @@ static bool applyKey(Game& g, int key) {
         case KEY_X: g.inputDelete(); return true;
         case KEY_TAB: g.inputNextMotor(); return true;
         case KEY_F: g.inputFire(); return true;
+        case KEY_T: g.toggleTestMode(); return true;
+        case KEY_M: g.changeTestShape("motor"); return true;
+        case KEY_J: g.changeTestShape("spring"); return true;
+        case KEY_B: g.changeTestShape("blinder"); return true;
+        case KEY_R: g.changeTestShape("scrambler"); return true;
+        case KEY_L: g.changeTestShape("ladder"); return true;
+        case KEY_K: g.changeTestShape("crystal"); return true;
+        case KEY_C: g.addTestCollectables(); return true;
         case KEY_P: g.togglePause(); return true;
         case KEY_H: case KEY_F1: g.showHelp = !g.showHelp; return true;
         case KEY_ESCAPE: g.showHelp = false; return true;
@@ -55,7 +63,14 @@ static void printHelp() {
         "  1-9, 0              select an inventory block (edit mode)\n"
         "  Tab                 select next motor or spring\n"
         "  F                   fire the selected motor or spring\n"
-        "  T + C               add a few test collectables around you\n"
+        "  T                   test mode on/off (enemy frozen while on)\n"
+        "  M                   test mode: new random shape with motors\n"
+        "  J                   test mode: new random shape with springs\n"
+        "  B                   test mode: new random shape with a blinder\n"
+        "  R                   test mode: new random shape with a scrambler\n"
+        "  L                   test mode: new random shape with a ladder\n"
+        "  K                   test mode: new random shape with crystal blocks\n"
+        "  C                   test mode: add a few collectables around you\n"
         "  P                   pause\n"
         "  H  or  F1           show or hide the help panel\n"
         "  Esc                 close the help panel\n"
@@ -196,16 +211,6 @@ int main(int argc, char** argv) {
         if (!anim.stair.owner)
             for (int k : repeatKeys)
                 if (IsKeyPressedRepeat(k)) applyKey(game, k);
-        // Test mode: hold T and C together to add a few collectables around the player.
-        static bool testComboDown = false;
-        if (IsKeyDown(KEY_T) && IsKeyDown(KEY_C)) {
-            if (!testComboDown && !anim.stair.owner && !game.paused) {
-                game.addTestCollectables();
-                testComboDown = true;
-            }
-        } else {
-            testComboDown = false;
-        }
         takeArmSlides(); // a player fire starts an arm slide now (not inside a tick)
 
         double now = GetTime();

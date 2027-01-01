@@ -479,6 +479,12 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
     }
     label(obj.c_str(), 16.0f, 46.0f, 20.0f, Color{255, 215, 70, 255});
 
+    // ---- test mode: show the letters, and that the enemy is frozen
+    if (g.testMode) {
+        label("TEST MODE (enemy frozen)  M motor | J spring | B blinder | R scrambler | L ladder | K crystal | C collectables | T exit",
+              16.0f, 74.0f, 18.0f, Color{120, 230, 230, 255});
+    }
+
     // ---- bottom panel: inventory, status, control hints
     const int n = (int)g.player.invTypes.size();
     const float icon = 36.0f, slotW = 62.0f;
@@ -542,6 +548,10 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
             "  1-9, 0          choose an inventory block",
             "  Tab             choose the next motor or spring",
             "  F               fire the chosen motor or spring",
+            "  T               test mode on/off (enemy frozen while on)",
+            "  M / J / B / R / L / K   test mode: new shape with motor /",
+            "                  spring / blinder / scrambler / ladder / crystal",
+            "  C               test mode: add a few collectables",
             "  P               pause",
             "  H or F1         show or hide this help",
             "  F11             fullscreen",

@@ -69,7 +69,14 @@ facerobots [--seed N] [--no-enemy] [--difficulty 0..1] [--headless N]
 | 1-9, 0 | Select an inventory block (edit mode) |
 | Tab | Select the next motor or spring |
 | F | Fire the selected motor or spring |
-| T + C | Add a few test collectables around the player |
+| T | Test mode on/off. The enemy freezes while test mode is on; press T again to let it move |
+| M | Test mode: new random shape with one or more motors |
+| J | Test mode: new random shape with springs |
+| B | Test mode: new random shape with a blinder |
+| R | Test mode: new random shape with a scrambler |
+| L | Test mode: new random shape with a ladder |
+| K | Test mode: new random shape with crystal blocks |
+| C | Test mode: add a few test collectables around the player |
 | P | Pause |
 | H or F1 | Show or hide the help panel |
 | Esc | Close the help panel |
