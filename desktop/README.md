@@ -78,8 +78,9 @@ facerobots [--seed N] [--no-enemy] [--difficulty 0..1] [--headless N]
 ## What is different from the browser game
 
 - Each game tick lasts 0.16 s. Robots slide from the old cell to the new cell
-  during the tick. Motor and spring arms slide out to their far point and come
-  back during the tick.
+  during the tick. Motor and spring arms slide to their far point and come
+  back during the tick. A motor slides with its arm, along the body, as in the
+  browser game.
 - A robot turn plays in two ticks, as in the browser game. First the robot
   turns about its heart, with the face on it. Then the face spins back upright
   in the next tick. A blocked turn wobbles and turns back.

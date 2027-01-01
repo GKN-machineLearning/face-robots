@@ -73,10 +73,10 @@ top of the arena as `H` (magenta for the player, yellow for an enemy).
   extraction, grid shrinking, gap-filling in edit mode, connected-to-heart check,
   ladder climbing over walls.
 - Collectables flying away when a block is destroyed, and picking them up.
-- Motors and springs. A motor pushes the part of the robot that sits on the
-  other side of the motor from the heart (as in `motor.js`), by one cell per
-  base block between the motor and the heart (max 8). The arm shoots out and
-  comes back (piston-style).
+- Motors and springs. A motor slides its arm and itself along the body, in the
+  direction the arm's knives point, one cell per base block on the runway (as
+  in `Motor.getDir` and `moveAll` in `motor.js`), then back. Spring weapons
+  shoot out in the pointing direction.
 - The enemy AI (chase, rotate a knife toward the travel direction, strafe when
   blocked, wander when blinded), blinder/scrambler effects. A motor enemy
   fires a motor when the player lines up in front of an arm, with a 12-tick

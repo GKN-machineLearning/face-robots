@@ -376,30 +376,142 @@ void Game::motorArm(Robot& R, Block* motor, std::vector<Block*>& arm, int& dx, i
         int c = comp[nx][ny];
         if (c < 0 || c == heartComp) continue;
         if (std::find(armComps.begin(), armComps.end(), c) == armComps.end()) armComps.push_back(c);
-        if (dx == 0 && dy == 0) {
-            dx = d[0];
-            dy = d[1];
-        }
     }
+    auto inArm = [&](int x, int y) {
+        return comp[x][y] >= 0 && comp[x][y] != heartComp &&
+               std::find(armComps.begin(), armComps.end(), comp[x][y]) != armComps.end();
+    };
     for (int x = 0; x < n; x++)
         for (int y = 0; y < n; y++) {
             Block* b = R.grid[x][y];
             if (!b || b == motor) continue;
-            if (std::find(armComps.begin(), armComps.end(), comp[x][y]) != armComps.end()) arm.push_back(b);
+            if (inArm(x, y)) arm.push_back(b);
         }
-    if (arm.empty() || (dx == 0 && dy == 0)) {
+    if (arm.empty()) {
         arm.clear();
-        dx = 0;
-        dy = 0;
         return;
     }
-    // Runway: base blocks behind the motor, toward the heart.
-    int cx = motor->x - dx, cy = motor->y - dy;
-    while (cx >= 0 && cy >= 0 && cx < n && cy < n && R.grid[cx][cy] && R.grid[cx][cy]->isBase && steps < 8) {
-        steps++;
-        cx -= dx;
-        cy -= dy;
+
+    // Arm side: the first arm block next to the motor, in the same order as motor.js.
+    int ax = 0, ay = 0;
+    for (int x = 0; x < n && ax == 0 && ay == 0; x++)
+        for (int y = 0; y < n && ax == 0 && ay == 0; y++) {
+            if (!inArm(x, y)) continue;
+            int ox = x - motor->x, oy = y - motor->y;
+            if (ox * ox + oy * oy == 1) {
+                ax = ox;
+                ay = oy;
+            }
+        }
+    if (ax == 0 && ay == 0) {
+        arm.clear();
+        return;
     }
+
+    // The motor and the arm slide together, away from the arm side, along the body
+    // (port of Motor.getDir in blocks/specials/motor.js). The runway is the line of base
+    // blocks next to the motor on the side away from the arm.
+    int sideX = -ax, sideY = -ay;
+    auto isBaseAt = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= n || y >= n) return false;
+        Block* b = R.grid[x][y];
+        return b && (b->isBase || b->type == "motor");
+    };
+    int r = 0, l = 0, b = 0, t = 0;
+    while (isBaseAt(motor->x + r, motor->y + sideY) && (r == 0 || !isBaseAt(motor->x + r, motor->y))) r++;
+    while (isBaseAt(motor->x - l, motor->y + sideY) && (l == 0 || !isBaseAt(motor->x - l, motor->y))) l++;
+    while (isBaseAt(motor->x + sideX, motor->y + b) && (b == 0 || !isBaseAt(motor->x, motor->y + b))) b++;
+    while (isBaseAt(motor->x + sideX, motor->y - t) && (t == 0 || !isBaseAt(motor->x, motor->y - t))) t++;
+    r--;
+    l--;
+    b--;
+    t--;
+
+    // Which way to go: prefer the way the arm's weapons point, then the longer runway.
+    int weaponR = 0, weaponL = 0, weaponB = 0, weaponT = 0;
+    int weaponR2 = 0, weaponL2 = 0, weaponB2 = 0, weaponT2 = 0;
+    for (Block* nb : arm) {
+        if (!nb->isWeapon) continue;
+        if (nb->x > motor->x && nb->pointX != -1) {
+            if (nb->pointX == 1) weaponR += 1;
+            else weaponR2 += 1;
+        } else if (nb->x < motor->x && nb->pointX != 1) {
+            if (nb->pointX == -1) weaponL += 1;
+            else weaponL2 += 1;
+        }
+        if (nb->y < motor->y && nb->pointY != 1) {
+            if (nb->pointY == -1) weaponT += 1;
+            else weaponT2 += 2; // motor.js counts this one double
+        } else if (nb->y > motor->y && nb->pointY != -1) {
+            if (nb->pointY == 1) weaponB += 1;
+            else weaponB2 += 1;
+        }
+    }
+    auto runwayWeight = [](int d) { return std::min((double)MAX_SPEED, std::pow(2.0, (double)d)); };
+    int movX = 0, movY = 0;
+    double vR = weaponR * runwayWeight(r);
+    double vL = weaponL;
+    if (r == 0) {
+        vR = 0;
+        vL = std::max(vL, 1.0);
+    }
+    vL = vL * runwayWeight(l);
+    if (l == 0) {
+        vL = 0;
+        vR = std::max(vR, 1.0);
+    }
+    double vT = weaponT * runwayWeight(t);
+    double vB = weaponB;
+    if (t == 0) {
+        vT = 0;
+        vB = std::max(vB, 1.0);
+    }
+    vB = vB * runwayWeight(b);
+    if (b == 0) {
+        vB = 0;
+        vT = std::max(vT, 1.0);
+    }
+    if (vR > vL) movX = 1;
+    else if (vL > vR) movX = -1;
+    if (vB > vT) movY = 1;
+    else if (vT > vB) movY = -1;
+    if (vR == vL) {
+        vR = weaponR2 * runwayWeight(r);
+        vL = weaponL2 * runwayWeight(l);
+        if (vR > vL) movX = 1;
+        else if (vL > vR) movX = -1;
+    }
+    if (vT == vB) {
+        vT = weaponT2 * runwayWeight(r); // motor.js uses r and l here
+        vB = weaponB2 * runwayWeight(l);
+        if (vB > vT) movY = 1;
+        else if (vT > vB) movY = -1;
+    }
+    if (vR == vL) {
+        if ((motor->x - R.minX) > (R.maxX - R.minX) / 2) movX = 1;
+        else movX = -1;
+    }
+    if (vT == vB) {
+        if ((motor->y - R.minY) > (R.maxY - R.minY) / 2) movY = 1;
+        else movY = -1;
+    }
+    int maxLR = std::max(r, l), maxBT = std::max(b, t);
+    if (maxLR > maxBT) movY = 0;
+    else if (maxBT > maxLR) movX = 0;
+
+    if (movX == 1) steps = r;
+    else if (movX == -1) steps = l;
+    else if (movY == 1) steps = b;
+    else if (movY == -1) steps = t;
+    dx = movX;
+    dy = movY;
+    if (steps <= 0) {
+        dx = 0;
+        dy = 0;
+        steps = 0;
+        return;
+    }
+    arm.push_back(motor); // the motor slides with its arm
 }
 
 bool Game::fireMotor(Robot& R, Block* motor) {
