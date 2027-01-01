@@ -171,6 +171,7 @@ struct Game {
     void destroyDisconnected(Robot& R, bool explode);
     void flyAway(const Block* src, int ax, int ay);
     void collectBlock(Robot& R, Block* c);
+    int addTestCollectables(); // test mode: scatter a few collectables near the player
     void applyMagic(Block* magic, Block* otherB);
     bool connectedToHeart(Robot& R, int skipX, int skipY) const;
 

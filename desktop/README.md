@@ -69,6 +69,7 @@ facerobots [--seed N] [--no-enemy] [--difficulty 0..1] [--headless N]
 | 1-9, 0 | Select an inventory block (edit mode) |
 | Tab | Select the next motor or spring |
 | F | Fire the selected motor or spring |
+| T + C | Add a few test collectables around the player |
 | P | Pause |
 | H or F1 | Show or hide the help panel |
 | Esc | Close the help panel |

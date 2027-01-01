@@ -55,6 +55,7 @@ static void printHelp() {
         "  1-9, 0              select an inventory block (edit mode)\n"
         "  Tab                 select next motor or spring\n"
         "  F                   fire the selected motor or spring\n"
+        "  T + C               add a few test collectables around you\n"
         "  P                   pause\n"
         "  H  or  F1           show or hide the help panel\n"
         "  Esc                 close the help panel\n"
@@ -195,6 +196,16 @@ int main(int argc, char** argv) {
         if (!anim.stair.owner)
             for (int k : repeatKeys)
                 if (IsKeyPressedRepeat(k)) applyKey(game, k);
+        // Test mode: hold T and C together to add a few collectables around the player.
+        static bool testComboDown = false;
+        if (IsKeyDown(KEY_T) && IsKeyDown(KEY_C)) {
+            if (!testComboDown && !anim.stair.owner && !game.paused) {
+                game.addTestCollectables();
+                testComboDown = true;
+            }
+        } else {
+            testComboDown = false;
+        }
         takeArmSlides(); // a player fire starts an arm slide now (not inside a tick)
 
         double now = GetTime();

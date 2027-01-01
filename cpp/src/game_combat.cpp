@@ -97,7 +97,16 @@ bool Game::checkCollision(Robot& R) {
             if (other == nullptr || other == myB) continue;
             if (other->owner == &R) continue;
             if (other->collectable) {
-                if ((!R.isEnemy || R.isThief) && myB->isBase) collected.push_back(other);
+                if ((!R.isEnemy || R.isThief) && myB->isBase) {
+                    // The collected block is added one square ahead, so that square must be free floor.
+                    int nx = other->x + R.movX, ny = other->y + R.movY;
+                    if (inArena(nx, ny) && gameGrid[nx][ny] == nullptr) {
+                        collected.push_back(other);
+                    } else {
+                        R.jumpedBack = true;
+                        R.blocked = true;
+                    }
+                }
                 continue;
             }
             // A ladder rests on landscape stone instead of colliding with it.

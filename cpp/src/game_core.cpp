@@ -1130,6 +1130,32 @@ void Game::flyAway(const Block* src, int ax, int ay) {
     collectableCount++;
 }
 
+int Game::addTestCollectables() {
+    if (!land || numPiecesX <= 0 || numPiecesY <= 0) return 0;
+    static const char* kTypes[] = {"knife", "spring", "crystal", "blinder", "ladder"};
+    const int kCount = (int)(sizeof(kTypes) / sizeof(kTypes[0]));
+    int px = player.myX + player.heartX, py = player.myY + player.heartY;
+    int added = 0;
+    for (int i = 0; i < kCount; i++) {
+        std::string type = kTypes[i];
+        for (int tries = 0; tries < 80; tries++) {
+            int x = px + (int)fxRng.seededRandom(-8, 8);
+            int y = py + (int)fxRng.seededRandom(-8, 8);
+            if (std::abs(x - px) + std::abs(y - py) < 3) continue;
+            if (!inArena(x, y) || gameGrid[x][y] != nullptr) continue;
+            Block* c = makeBlock(type, nullptr, x, y);
+            c->collectable = true;
+            gameGrid[x][y] = c;
+            collectableCount++;
+            added++;
+            break;
+        }
+    }
+    if (added > 0) setMessage("Test collectables added: " + std::to_string(added), "cyan", 8);
+    else setMessage("No free floor for test collectables.", "red", 6);
+    return added;
+}
+
 void Game::collectBlock(Robot& R, Block* c) {
     if (!c || c->destroyed) return;
     int ax = c->x, ay = c->y;
@@ -1138,7 +1164,9 @@ void Game::collectBlock(Robot& R, Block* c) {
     c->destroyed = true;
     garbage.push_back(c);
     collectableCount = std::max(0, collectableCount - 1);
-    int gx = ax - R.myX, gy = ay - R.myY;
+    // As in the browser game, the collected piece joins the robot on the next square along
+    // the direction of travel (the robot has already moved one square this tick).
+    int gx = ax - R.myX + R.movX, gy = ay - R.myY + R.movY;
     addPiece(R, gx, gy, type);
     if (R.isEnemy) {
         // Enemy simply absorbs the block.
