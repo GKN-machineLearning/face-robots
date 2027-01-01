@@ -1220,8 +1220,8 @@ bool Game::changeTestShape(const std::string& kind) {
     else if (kind == "blinder" || kind == "scrambler" || kind == "crystal")
         t = designEnemy(fxRng, false, kind);
     else if (kind == "ladder") {
-        // Fixed test shape: the default 3x3 robot (heart in the middle, knife below) with a
-        // ladder on each side, pointing out.
+        // Default 3x3 robot (heart in the middle, knife below) with a random 1 to 4 ladders
+        // around its sides, pointing out:
         //   .  L  .  .  .
         //   .  w  w  w  .
         //   L  w  h  w  L
@@ -1234,10 +1234,18 @@ bool Game::changeTestShape(const std::string& kind) {
         t.heartX = 2;
         t.heartY = 2;
         t.cells[2][4] = "knife";
-        t.cells[2][0] = "ladder";
-        t.cells[0][2] = "ladder";
-        t.cells[4][2] = "ladder";
-        t.cells[1][4] = "ladder";
+        static const int kSpots[4][2] = {{2, 0}, {0, 2}, {4, 2}, {1, 4}};
+        int order[4] = {0, 1, 2, 3};
+        for (int i = 3; i > 0; i--) {
+            int j = (int)fxRng.seededRandom(0, i);
+            if (j < 0) j = 0;
+            if (j > i) j = i;
+            std::swap(order[i], order[j]);
+        }
+        int count = (int)fxRng.seededRandom(1, 4);
+        count = std::max(1, std::min(4, count));
+        for (int i = 0; i < count; i++)
+            t.cells[kSpots[order[i]][0]][kSpots[order[i]][1]] = "ladder";
     } else designOk = false;
     int size = designOk ? (int)t.cells.size() : 0;
     if (size <= 0) return false;

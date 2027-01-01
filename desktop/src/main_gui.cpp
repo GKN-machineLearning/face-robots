@@ -68,7 +68,7 @@ static void printHelp() {
         "  J                   test mode: new random shape with springs\n"
         "  B                   test mode: new random shape with a blinder\n"
         "  R                   test mode: new random shape with a scrambler\n"
-        "  L                   test mode: 3x3 shape with ladders on each side\n"
+        "  L                   test mode: 3x3 shape with 1-4 ladders on its sides\n"
         "  K                   test mode: new random shape with crystal blocks\n"
         "  C                   test mode: add a few collectables around you\n"
         "  P                   pause\n"
@@ -329,9 +329,10 @@ int main(int argc, char** argv) {
                 game.climbAnims.clear();
                 if (!sameArena) camInit = false; // the view jumps with the player to the new arena
 
-                // Save the old cell minus the new cell, so drawing can slide the robot into its new cell.
+                // Save the old cell minus the new cell, so drawing can slide the robot into its new
+                // cell. Fast robots (fans) move up to 4 cells per tick and still slide smoothly.
                 int dx = pOldX - game.player.myX, dy = pOldY - game.player.myY;
-                bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= 2 && std::abs(dy) <= 2;
+                bool okPlayer = sameArena && !playerTurned && std::abs(dx) <= 6 && std::abs(dy) <= 6;
                 anim.playerFromDx = okPlayer ? dx : 0;
                 anim.playerFromDy = okPlayer ? dy : 0;
                 int ex = eOldX - game.enemy.myX, ey = eOldY - game.enemy.myY;
@@ -406,7 +407,9 @@ int main(int argc, char** argv) {
             camY = ty;
             camInit = true;
         } else {
-            float k = std::min(1.0f, dt * 9.0f);
+            // Follow faster when the player moves fast (fans), so the robot stays near the centre.
+            float follow = game.player.fastSpeed_fixed > 1 ? 24.0f : 9.0f;
+            float k = std::min(1.0f, dt * follow);
             camX += (tx - camX) * k;
             camY += (ty - camY) * k;
         }
