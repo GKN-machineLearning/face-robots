@@ -429,26 +429,23 @@ static void drawSpinArrow(float leftX, float rightX, float topY, float bottomY, 
     float vx = spinDir > 0 ? rvx : -rvx;        // side we turn towards
     float vy = spinDir > 0 ? rvy : -rvy;
     // Front edge midpoint and the distance to the back edge.
-    float frontC, backC, midAcross, extentV;
+    float frontC, midAcross, extentV;
     if (hx != 0) {
         frontC = hx > 0 ? rightX : leftX;
-        backC = hx > 0 ? leftX : rightX;
         midAcross = (topY + bottomY) * 0.5f;
         extentV = vy > 0 ? (bottomY - midAcross) : (midAcross - topY);
     } else {
         frontC = hy > 0 ? bottomY : topY;
-        backC = hy > 0 ? topY : bottomY;
         midAcross = (leftX + rightX) * 0.5f;
         extentV = vx > 0 ? (rightX - midAcross) : (midAcross - leftX);
     }
-    float backLen = std::fabs(frontC - backC);
-    float Wc = std::max(0.40f * TILE, extentV * 0.85f);
+    float Wc = std::max(0.42f * TILE, extentV * 0.80f);
     const float rad = 0.017453292519943295f;
-    const float th0 = -90.0f, th1 = 140.0f; // sweep around the corner
+    const float th0 = -90.0f, th1 = 68.0f; // sweep around the corner; the head points outwards
     const int segs = 44;
     for (int ai = 0; ai < turns; ai++) {
-        // Arrow 1 sits at the front corner, arrow 2 at the back corner on the same side.
-        float along = (ai == 0) ? 0.0f : -(backLen + 0.15f * TILE * (float)(ai - 1));
+        // Both arrows sit near the front corner on the turn side; the second is a bit further back.
+        float along = (ai == 0) ? -0.10f * TILE : -(0.95f * TILE + 0.25f * TILE * (float)(ai - 2));
         float fx = (hx != 0) ? frontC : midAcross;
         float fy = (hx != 0) ? midAcross : frontC;
         fx += ux * along;
@@ -724,8 +721,34 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         if (vert) DrawLineEx({linePos - camX, 0.0f}, {linePos - camX, (float)H}, thick, guideCol);
         else DrawLineEx({0.0f, linePos - camY}, {(float)W, linePos - camY}, thick, guideCol);
     } else if (mg.kind == 2 || mg.kind == 3) {
+        // Ghost of the whole player turned the way it will point after the spin. It is faint and
+        // off-colour, and a bit less faint when the spin is clicked.
+        {
+            int k = ((mg.spinDir * mg.spinTurns) % 4 + 4) % 4;
+            float ang = 90.0f * (float)k;
+            float ca = std::cos(ang * 0.017453292519943295f), sa = std::sin(ang * 0.017453292519943295f);
+            Color gt = mg.locked ? Color{120, 215, 255, 135} : Color{120, 215, 255, 70};
+            int kGrid = P.gridSize > 0 ? P.gridSize : 0;
+            for (int y = 0; y < kGrid; y++) {
+                for (int x = 0; x < kGrid; x++) {
+                    const Block* b = P.grid[x][y];
+                    if (!b) continue;
+                    float dx = (float)(x - P.heartX), dy = (float)(y - P.heartY);
+                    float rx = dx * ca - dy * sa, ry = dx * sa + dy * ca;
+                    float gx = mg.px + rx * TILE - camX, gy = mg.py + ry * TILE - camY;
+                    if (b->type == "heart") {
+                        int f = (((P.facing + mg.spinDir * mg.spinTurns) % 4) + 4) % 4;
+                        static const char* fdirs[4] = {"goodfaceLeft", "goodfaceUp", "goodfaceRight",
+                                                       "goodfaceDown"};
+                        sprite(fdirs[f], gx, gy, TILE, TILE * 1.5f, 0.0f, gt);
+                    } else {
+                        sprite(blockSpriteId(b), gx, gy, TILE, TILE, pointRotation(b) + ang, gt);
+                    }
+                }
+            }
+        }
         float lx = mg.leftX - camX, rx = mg.rightX - camX, ty = mg.topY - camY, by = mg.bottomY - camY;
-        float r0 = 0.13f * TILE, r1 = (mg.kind == 2 ? 0.58f : 0.48f) * TILE;
+        float r0 = 0.13f * TILE, r1 = (mg.kind == 2 ? 0.95f : 0.82f) * TILE;
         if (mg.locked) drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0 * 1.20f,
                                      r1 * 1.15f, 11.0f, Color{255, 235, 90, 110});
         drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0, r1,
