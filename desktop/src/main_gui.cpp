@@ -14,6 +14,19 @@
 
 using namespace fr;
 
+// Testing settings: a slower tick makes the turn-based movement easier to watch, and enemies
+// start off (use --enemy to turn them back on).
+static constexpr double TEST_TICK_SECONDS = 0.32;
+
+// One mouse instruction for the player: move along a line, spin in front, or spin at a corner.
+struct MouseInstr {
+    int kind = 0; // 0 none, 1 move line, 2 spin (front), 3 spin (corner)
+    int dirX = 0, dirY = 0;   // line direction (kind 1) or facing direction (kind 2)
+    int spinDir = 0;          // +1 clockwise, -1 anticlockwise
+    int spinTurns = 0;        // quarter turns
+    int cornerX = 0, cornerY = 0;
+};
+
 static bool applyKey(Game& g, int key) {
     switch (key) {
         case KEY_W: case KEY_UP: g.inputMove(0, -1); return true;
@@ -50,13 +63,16 @@ static void printHelp() {
         "Face Robots (desktop version, raylib)\n\n"
         "Options:\n"
         "  --seed N          Start in world N (default: from the clock)\n"
-        "  --no-enemy        Do not spawn enemies\n"
+        "  --no-enemy        Do not spawn enemies (the default for testing)\n"
+        "  --enemy           Spawn enemies (off by default for testing)\n"
         "  --difficulty D    Enemy difficulty 0..1 (default 0)\n"
         "  --headless N      Run N game ticks without a window, print a status line and exit\n"
         "  --help            Show this help\n\n"
         "Controls:\n"
         "  WASD or arrow keys  move (in edit mode: move the cursor)\n"
         "  Q / E               turn the robot anticlockwise / clockwise\n"
+        "  Mouse hover + click  move along a highlighted line, or spin at an arrow\n"
+        "  N                   restart in a new random world\n"
         "  Space               stop and toggle edit mode\n"
         "  Enter               take the stairs / place a block in edit mode\n"
         "  X                   delete the block under the cursor (edit mode)\n"
@@ -109,6 +125,7 @@ static std::string findImagesDir(std::vector<std::string>& tried) {
 
 int main(int argc, char** argv) {
     GameOptions opt;
+    opt.noEnemy = true; // testing: enemies off unless --enemy is given
     bool headless = false;
     int headlessTicks = 0;
 
@@ -121,6 +138,8 @@ int main(int argc, char** argv) {
             opt.worldSeed = std::atoll(argv[++i]);
         } else if (a == "--no-enemy") {
             opt.noEnemy = true;
+        } else if (a == "--enemy") {
+            opt.noEnemy = false;
         } else if (a == "--difficulty" && i + 1 < argc) {
             opt.difficulty = std::atof(argv[++i]);
         } else if (a == "--headless" && i + 1 < argc) {
@@ -135,6 +154,7 @@ int main(int argc, char** argv) {
 
     Game game;
     game.newGame(opt);
+    game.tickSeconds = TEST_TICK_SECONDS;
 
     // No window: run some ticks and print a status line. Useful for quick checks.
     if (headless) {
@@ -199,17 +219,44 @@ int main(int argc, char** argv) {
     long long lastTurnSeq = game.turnSeq;
     long long lastClimbSeq = game.climbSeq;
 
+    // A mouse click locks its instruction (and ignores keys and mouse moves) until the next tick.
+    bool clickLocked = false;
+    MouseInstr lockedInstr;
+    auto restartWorld = [&]() {
+        GameOptions o;
+        o.noEnemy = game.noEnemyMode;
+        o.difficulty = game.difficulty;
+        o.worldSeed = -1; // random new world
+        game.newGame(o);
+        game.tickSeconds = TEST_TICK_SECONDS;
+        anim = AnimState();
+        turns.clear();
+        arms.clear();
+        acc = 0.0;
+        camInit = false;
+        lastArmSeq = game.armSlideSeq;
+        lastTurnSeq = game.turnSeq;
+        lastClimbSeq = game.climbSeq;
+        clickLocked = false;
+    };
+
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
 
-        // Keys do nothing while the player goes down the stairs.
+        // Keys do nothing while the player goes down the stairs or a click waits for its tick.
         int key = 0;
-        while ((key = GetKeyPressed()) != 0)
-            if (!anim.stair.owner) applyKey(game, key);
+        while ((key = GetKeyPressed()) != 0) {
+            if (anim.stair.owner || clickLocked) continue;
+            if (key == KEY_N) {
+                restartWorld();
+                continue;
+            }
+            applyKey(game, key);
+        }
         // A held move or turn key repeats at the OS key-repeat rate.
         static const int repeatKeys[] = {KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
                                          KEY_Q, KEY_E};
-        if (!anim.stair.owner)
+        if (!anim.stair.owner && !clickLocked)
             for (int k : repeatKeys)
                 if (IsKeyPressedRepeat(k)) applyKey(game, k);
         takeArmSlides(); // a player fire starts an arm slide now (not inside a tick)
@@ -280,6 +327,7 @@ int main(int argc, char** argv) {
                 bool eWas = game.enemyExists && !game.enemy.dead;
                 long long seedBefore = game.curSeed;
                 game.tick();
+                clickLocked = false; // the clicked instruction ran in this tick
                 takeArmSlides();
 
                 // Turns that happened in this tick, with the old heart cell for the position shift.
@@ -415,8 +463,104 @@ int main(int argc, char** argv) {
             camY += (ty - camY) * k;
         }
 
+        // Mouse guide: a grid line to move along, a spin arrow in front of the player, or a
+        // small spin arrow at a corner. The guide follows the drawn player.
+        auto instrFromMouse = [&](float scx, float scy) -> MouseInstr {
+            MouseInstr in;
+            const int fvx[4] = {-1, 0, 1, 0};
+            const int fvy[4] = {0, -1, 0, 1};
+            int facing = ((game.player.facing % 4) + 4) % 4;
+            Vector2 mp = GetMousePosition();
+            float dx = mp.x - scx, dy = mp.y - scy;
+            float ax = std::fabs(dx), ay = std::fabs(dy);
+            float big = std::max(ax, ay);
+            if (big < 12.0f) return in; // cursor on the player: no instruction
+            // Roughly diagonal: dominant NS and EW distances are within 20%.
+            if (std::fabs(ax - ay) <= 0.2f * big) {
+                int cx = dx > 0 ? 1 : -1, cy = dy > 0 ? 1 : -1;
+                int hIdx = cx > 0 ? 2 : 0; // right / left
+                int vIdx = cy > 0 ? 3 : 1; // down / up
+                auto turnsTo = [&](int target, int& dir) {
+                    int cw = (target - facing + 4) % 4;
+                    int ccw = (facing - target + 4) % 4;
+                    if (cw == 0) { dir = 0; return 0; }
+                    if (cw <= ccw) { dir = 1; return cw; }
+                    dir = -1;
+                    return ccw;
+                };
+                int d1 = 0, d2 = 0;
+                int t1 = turnsTo(hIdx, d1), t2 = turnsTo(vIdx, d2);
+                int target;
+                if (t1 == 0) target = vIdx;
+                else if (t2 == 0) target = hIdx;
+                else target = (t1 <= t2) ? hIdx : vIdx;
+                int dir = 0;
+                int turns = turnsTo(target, dir);
+                if (turns == 0) { turns = 1; dir = 1; } // never a zero turn
+                in.kind = 3;
+                in.cornerX = cx;
+                in.cornerY = cy;
+                in.spinDir = dir;
+                in.spinTurns = turns;
+                return in;
+            }
+            int mvx = 0, mvy = 0;
+            if (ax >= ay) mvx = dx > 0 ? 1 : -1;
+            else mvy = dy > 0 ? 1 : -1;
+            if (mvx == fvx[facing] && mvy == fvy[facing]) {
+                // In front of the player: spin. The side of the centre line sets the direction.
+                float cross = fvx[facing] * dy - fvy[facing] * dx;
+                in.kind = 2;
+                in.dirX = fvx[facing];
+                in.dirY = fvy[facing];
+                in.spinDir = cross >= 0.0f ? 1 : -1;
+                in.spinTurns = 1;
+                return in;
+            }
+            in.kind = 1;
+            in.dirX = mvx;
+            in.dirY = mvy;
+            return in;
+        };
+
+        MouseInstr gi;
+        bool guideAllowed = !game.paused && !game.player.isEditing && game.player.alive && !game.player.dead &&
+                            !anim.stair.owner && !game.pendingPlayerRestart;
+        if (clickLocked) {
+            gi = lockedInstr;
+        } else if (guideAllowed) {
+            gi = instrFromMouse(fxc - camX, fyc - camY);
+            if (gi.kind != 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (gi.kind == 1) game.inputMove(gi.dirX, gi.dirY);
+                else game.inputRotate(gi.spinDir * gi.spinTurns);
+                lockedInstr = gi;
+                clickLocked = true;
+                gi = lockedInstr;
+            }
+        }
+        anim.mouse = AnimState::MouseGuide();
+        if (gi.kind != 0) {
+            AnimState::MouseGuide mg;
+            mg.kind = gi.kind;
+            mg.dirX = gi.dirX;
+            mg.dirY = gi.dirY;
+            mg.spinDir = gi.spinDir;
+            mg.spinTurns = gi.spinTurns;
+            mg.cornerX = gi.cornerX;
+            mg.cornerY = gi.cornerY;
+            mg.locked = clickLocked;
+            mg.px = fxc;
+            mg.py = fyc;
+            const Robot& P = game.player;
+            mg.leftX = fxc + (P.minX - P.heartX - 0.5f) * TILE;
+            mg.rightX = fxc + (P.maxX - P.heartX + 0.5f) * TILE;
+            mg.topY = fyc + (P.minY - P.heartY - 0.5f) * TILE;
+            mg.bottomY = fyc + (P.maxY - P.heartY + 0.5f) * TILE;
+            anim.mouse = mg;
+        }
+
         BeginDrawing();
-        ClearBackground(Color{18, 28, 14, 255});
+        ClearBackground(Color{16, 19, 23, 255});
         renderer.draw(game, anim, camX, camY, W, H);
         EndDrawing();
     }

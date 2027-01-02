@@ -415,22 +415,55 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, float camY, int W, int H) const {
-    // Grass background, tiled, with slow parallax.
-    if (const Texture2D* grass = get("grass")) {
-        const float gt = 800.0f;
-        float ox = std::fmod(-camX * 0.5f, gt);
-        float oy = std::fmod(-camY * 0.5f, gt);
-        if (ox > 0.0f) ox -= gt;
-        if (oy > 0.0f) oy -= gt;
-        Rectangle src{0.0f, 0.0f, (float)grass->width, (float)grass->height};
-        for (float y = oy; y < H; y += gt)
-            for (float x = ox; x < W; x += gt)
-                DrawTexturePro(*grass, src, {x, y, gt, gt}, {0.0f, 0.0f}, 0.0f, Color{205, 210, 195, 255});
+// Draw a circular arrow (arc plus arrowhead) centred at (cx, cy) in screen pixels. spinDir +1
+// draws clockwise, -1 anticlockwise. turns > 1 is marked with a small "x2".
+static void drawArcArrow(float cx, float cy, float r, int spinDir, float sweepDeg, float thick, Color col,
+                        int turns) {
+    if (spinDir == 0) spinDir = -1;
+    const float startDeg = -135.0f * spinDir;
+    const float endDeg = startDeg + sweepDeg * spinDir;
+    const int segs = 40;
+    const float rad = 0.017453292519943295f;
+    Vector2 prev{-1.0f, -1.0f};
+    for (int i = 0; i <= segs; i++) {
+        float a = (startDeg + (endDeg - startDeg) * (float)i / segs) * rad;
+        Vector2 p{cx + std::cos(a) * r, cy + std::sin(a) * r};
+        if (i > 0) DrawLineEx(prev, p, thick, col);
+        prev = p;
     }
+    // Arrowhead at the end of the arc, pointing along the tangent.
+    float ae = endDeg * rad;
+    Vector2 end{cx + std::cos(ae) * r, cy + std::sin(ae) * r};
+    Vector2 tang{(float)spinDir * -std::sin(ae), (float)spinDir * std::cos(ae)};
+    Vector2 nrm{-tang.y, tang.x};
+    float hl = std::max(10.0f, thick * 3.0f), hw = std::max(6.0f, thick * 1.8f);
+    Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
+    DrawTriangle(tip, Vector2{end.x + nrm.x * hw, end.y + nrm.y * hw},
+                 Vector2{end.x - nrm.x * hw, end.y - nrm.y * hw}, col);
+    if (turns > 1) {
+        const char* txt = turns >= 3 ? "x3" : "x2";
+        float tw = MeasureTextEx(GetFontDefault(), txt, 18.0f, 1.0f).x;
+        DrawTextEx(GetFontDefault(), txt, {cx - tw * 0.5f, cy - 9.0f}, 18.0f, 1.0f, col);
+    }
+}
 
+void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, float camY, int W, int H) const {
     int x0 = (int)std::floor(camX / TILE), x1 = (int)std::floor((camX + W) / TILE);
     int y0 = (int)std::floor(camY / TILE), y1 = (int)std::floor((camY + H) / TILE);
+
+    // Thin grey grid lines that match the arena grid (no grass background).
+    for (int x = std::max(0, x0); x <= std::min(g.numPiecesX, x1 + 1); x++) {
+        float sx = x * TILE - camX;
+        float ya = std::max(0.0f, -camY);
+        float yb = std::min((float)H, g.numPiecesY * TILE - camY);
+        if (yb > ya) DrawLineEx({sx, ya}, {sx, yb}, 1.0f, Color{150, 155, 160, 80});
+    }
+    for (int y = std::max(0, y0); y <= std::min(g.numPiecesY, y1 + 1); y++) {
+        float sy = y * TILE - camY;
+        float xa = std::max(0.0f, -camX);
+        float xb = std::min((float)W, g.numPiecesX * TILE - camX);
+        if (xb > xa) DrawLineEx({xa, sy}, {xb, sy}, 1.0f, Color{150, 155, 160, 80});
+    }
 
     // Stairs (2x2 area each). Yellow highlight when the player stands on them.
     if (g.land) {
@@ -538,6 +571,42 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         }
         DrawRectangleLinesEx({sx + 1.0f, sy + 1.0f, TILE - 2.0f, TILE - 2.0f}, 3.0f, Color{255, 230, 60, 235});
     }
+
+    // Mouse guide: a highlighted grid line, a spin arrow in front of the player, or a small
+    // spin arrow at a corner. A clicked guide is highlighted much more strongly.
+    const AnimState::MouseGuide& mg = anim.mouse;
+    Color guideCol = mg.locked ? Color{255, 255, 190, 255} : Color{255, 230, 70, 195};
+    if (mg.kind == 1) {
+        bool vert = mg.dirX != 0;
+        float linePos = vert ? (mg.dirX > 0 ? mg.rightX : mg.leftX) : (mg.dirY > 0 ? mg.bottomY : mg.topY);
+        if (mg.locked) {
+            if (vert) DrawRectangle((int)(linePos - camX - 7.0f), 0, 14, H, Color{255, 235, 90, 110});
+            else DrawRectangle(0, (int)(linePos - camY - 7.0f), W, 14, Color{255, 235, 90, 110});
+        }
+        float thick = mg.locked ? 9.0f : 3.5f;
+        if (vert) DrawLineEx({linePos - camX, 0.0f}, {linePos - camX, (float)H}, thick, guideCol);
+        else DrawLineEx({0.0f, linePos - camY}, {(float)W, linePos - camY}, thick, guideCol);
+    } else if (mg.kind == 2) {
+        // In front of the player, just outside the body.
+        float dist = 0.9f * TILE;
+        float cx = mg.px, cy = mg.py;
+        if (mg.dirX > 0) cx = mg.rightX + dist;
+        else if (mg.dirX < 0) cx = mg.leftX - dist;
+        else if (mg.dirY > 0) cy = mg.bottomY + dist;
+        else if (mg.dirY < 0) cy = mg.topY - dist;
+        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.85f, mg.spinDir, 270.0f, 12.0f,
+                                    Color{255, 235, 90, 110}, 0);
+        drawArcArrow(cx - camX, cy - camY, TILE * 0.85f, mg.spinDir, 270.0f, mg.locked ? 8.0f : 4.5f,
+                     guideCol, mg.spinTurns);
+    } else if (mg.kind == 3) {
+        // Small arrow at the body corner.
+        float cx = (mg.cornerX > 0 ? mg.rightX : mg.leftX) + mg.cornerX * 0.75f * TILE;
+        float cy = (mg.cornerY > 0 ? mg.bottomY : mg.topY) + mg.cornerY * 0.75f * TILE;
+        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.55f, mg.spinDir, 270.0f, 10.0f,
+                                    Color{255, 235, 90, 110}, 0);
+        drawArcArrow(cx - camX, cy - camY, TILE * 0.55f, mg.spinDir, 270.0f, mg.locked ? 6.0f : 3.5f,
+                     guideCol, mg.spinTurns);
+    }
 }
 
 void GuiRenderer::drawHud(const Game& g, int W, int H) const {
@@ -619,10 +688,10 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
     label(status.c_str(), 20.0f, y2, 20.0f, RAYWHITE);
 
     float y3 = y2 + 24.0f;
-    label("WASD move | Q/E turn | Space edit | Enter stairs/place | X delete | P pause", 20.0f, y3, 16.0f,
-          Color{220, 220, 220, 235});
-    label("1-9,0 pick block | Tab next motor | F fire | H or F1 help | F11 fullscreen", 20.0f, y3 + 18.0f, 16.0f,
-          Color{220, 220, 220, 235});
+    label("WASD move | Q/E turn | Mouse hover/click | N new world | Space edit | Enter stairs/place | P pause",
+          20.0f, y3, 16.0f, Color{220, 220, 220, 235});
+    label("1-9,0 pick block | Tab next motor | F fire | X delete | H or F1 help | F11 fullscreen", 20.0f,
+          y3 + 18.0f, 16.0f, Color{220, 220, 220, 235});
 
     // ---- help panel
     if (g.showHelp) {
@@ -631,6 +700,9 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
             "",
             "  WASD / arrows   move the robot (edit mode: cursor)",
             "  Q / E           turn the robot left / right",
+            "  Mouse           hover a side to highlight a move line, then click",
+            "                  hover in front / a corner for a spin arrow, then click",
+            "  N               restart in a new random world",
             "  Space           stop and toggle edit mode",
             "  Enter           take the stairs (edit mode: place block)",
             "  X               delete the block under the cursor",

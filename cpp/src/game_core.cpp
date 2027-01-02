@@ -2043,7 +2043,32 @@ void Game::tick() {
         if (player.willRotate != 0) {
             int rot = player.willRotate;
             player.willRotate = 0;
-            tryRotate(player, rot);
+            // A turn may be more than one quarter turn (a diagonal mouse click). All the
+            // quarter turns happen in this tick and play as one fast turn animation.
+            int sign = rot > 0 ? 1 : -1;
+            int count = std::min(3, std::abs(rot));
+            size_t animStart = turnAnims.size();
+            bool allOk = true;
+            int done = 0;
+            for (int i = 0; i < count; i++) {
+                tryRotate(player, sign);
+                done++;
+                bool stepOk = turnAnims.size() > animStart && turnAnims.back().ok;
+                if (!stepOk) {
+                    allOk = false;
+                    break;
+                }
+            }
+            if (done > 1 && turnAnims.size() > animStart) {
+                long long lastSeq = turnAnims.back().seq;
+                turnAnims.resize(animStart);
+                TurnAnim ta;
+                ta.owner = &player;
+                ta.rotation = sign * done;
+                ta.ok = allOk;
+                ta.seq = lastSeq;
+                turnAnims.push_back(ta);
+            }
             inputChanged = true;
         }
         if (player.hasWillMove) {
@@ -2155,6 +2180,8 @@ void Game::inputMove(int dx, int dy) {
 
 void Game::inputRotate(int rot) {
     if (paused || !player.alive || player.dead || player.isEditing) return;
+    if (rot > 3) rot = 3;
+    if (rot < -3) rot = -3;
     player.willRotate = rot;
 }
 

@@ -63,6 +63,19 @@ struct AnimState {
         double t = 0.0;                          // seconds since the climb tick started
         float fromX = 0.0f, fromY = 0.0f;        // pre-climb heart center, world pixels
     } climb;
+
+    // Mouse instruction drawn over the arena: a grid line to move along, a spin arrow in
+    // front of the player, or a small spin arrow at a corner.
+    struct MouseGuide {
+        int kind = 0;               // 0 none, 1 move line, 2 spin (front), 3 spin (corner)
+        int dirX = 0, dirY = 0;     // line direction (kind 1) or facing direction (kind 2)
+        int spinDir = 0;            // +1 clockwise, -1 anticlockwise (kind 2, 3)
+        int spinTurns = 0;          // quarter turns (kind 3 can be 2)
+        int cornerX = 0, cornerY = 0; // diagonal signs (kind 3)
+        bool locked = false;        // clicked: strong highlight until the next tick
+        float px = 0.0f, py = 0.0f; // drawn player heart center, world pixels
+        float leftX = 0.0f, rightX = 0.0f, topY = 0.0f, bottomY = 0.0f; // drawn body bounds
+    } mouse;
 };
 
 // Drawn center (world pixels) of a robot's heart cell, with slide and turn animation. The camera uses it.
@@ -90,7 +103,7 @@ private:
     // Draw texture "id" centered at (cx, cy), scaled to w x h pixels, rotated clockwise by rotation degrees.
     void sprite(const std::string& id, float cx, float cy, float w, float h, float rotation = 0.0f,
                 Color tint = WHITE, bool flipX = false, bool flipY = false) const;
-    // Text with a black shadow, so it stays readable over the grass.
+    // Text with a black shadow, so it stays readable over the arena.
     static void label(const char* text, float x, float y, float size, Color color);
 };
 
