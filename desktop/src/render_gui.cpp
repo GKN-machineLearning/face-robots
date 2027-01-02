@@ -415,35 +415,47 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-// Draw a circular arrow (arc plus arrowhead) centred at (cx, cy) in screen pixels. spinDir +1
-// draws clockwise, -1 anticlockwise. turns > 1 is marked with a small "x2".
+// Draw a circular arrow (spiral arc plus arrowhead) centred at (cx, cy) in screen pixels. spinDir
+// +1 draws clockwise, -1 anticlockwise. The arc spirals in and gets thicker toward the arrowhead.
+// turns > 1 is marked with a small "x2".
 static void drawArcArrow(float cx, float cy, float r, int spinDir, float sweepDeg, float thick, Color col,
                         int turns) {
     if (spinDir == 0) spinDir = -1;
     const float startDeg = -135.0f * spinDir;
     const float endDeg = startDeg + sweepDeg * spinDir;
-    const int segs = 40;
+    const int segs = 56;
     const float rad = 0.017453292519943295f;
     Vector2 prev{-1.0f, -1.0f};
     for (int i = 0; i <= segs; i++) {
-        float a = (startDeg + (endDeg - startDeg) * (float)i / segs) * rad;
-        Vector2 p{cx + std::cos(a) * r, cy + std::sin(a) * r};
-        if (i > 0) DrawLineEx(prev, p, thick, col);
+        float t = (float)i / segs;
+        float a = (startDeg + (endDeg - startDeg) * t) * rad;
+        float rr = r * (1.25f - 0.35f * t); // spiral inward toward the arrowhead
+        Vector2 p{cx + std::cos(a) * rr, cy + std::sin(a) * rr};
+        if (i > 0) DrawLineEx(prev, p, thick * (0.55f + 0.70f * t), col);
         prev = p;
     }
     // Arrowhead at the end of the arc, pointing along the tangent.
     float ae = endDeg * rad;
-    Vector2 end{cx + std::cos(ae) * r, cy + std::sin(ae) * r};
+    float ar = r * 0.90f;
+    Vector2 end{cx + std::cos(ae) * ar, cy + std::sin(ae) * ar};
     Vector2 tang{(float)spinDir * -std::sin(ae), (float)spinDir * std::cos(ae)};
     Vector2 nrm{-tang.y, tang.x};
-    float hl = std::max(10.0f, thick * 3.0f), hw = std::max(6.0f, thick * 1.8f);
+    float hl = std::max(15.0f, thick * 3.8f), hw = std::max(9.0f, thick * 2.5f);
     Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
-    DrawTriangle(tip, Vector2{end.x + nrm.x * hw, end.y + nrm.y * hw},
-                 Vector2{end.x - nrm.x * hw, end.y - nrm.y * hw}, col);
+    // Dark outline under the head, so the direction is easy to see.
+    Vector2 b1{end.x + nrm.x * hw, end.y + nrm.y * hw};
+    Vector2 b2{end.x - nrm.x * hw, end.y - nrm.y * hw};
+    Vector2 tipO{end.x + tang.x * (hl + 3.0f), end.y + tang.y * (hl + 3.0f)};
+    Vector2 b1O{end.x + nrm.x * (hw + 3.0f), end.y + nrm.y * (hw + 3.0f)};
+    Vector2 b2O{end.x - nrm.x * (hw + 3.0f), end.y - nrm.y * (hw + 3.0f)};
+    DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 220});
+    DrawTriangle(tip, b1, b2, col);
     if (turns > 1) {
         const char* txt = turns >= 3 ? "x3" : "x2";
         float tw = MeasureTextEx(GetFontDefault(), txt, 18.0f, 1.0f).x;
-        DrawTextEx(GetFontDefault(), txt, {cx - tw * 0.5f, cy - 9.0f}, 18.0f, 1.0f, col);
+        Vector2 tp{cx - tw * 0.5f, cy - 9.0f};
+        DrawTextEx(GetFontDefault(), txt, tp, 18.0f, 1.0f, Color{15, 18, 22, 220});
+        DrawTextEx(GetFontDefault(), txt, {tp.x - 1.0f, tp.y - 1.0f}, 18.0f, 1.0f, col);
     }
 }
 

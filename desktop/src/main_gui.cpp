@@ -222,6 +222,8 @@ int main(int argc, char** argv) {
     // A mouse click locks its instruction (and ignores keys and mouse moves) until the next tick.
     bool clickLocked = false;
     MouseInstr lockedInstr;
+    // Direction of travel (the last direction the player moved). 0,0 at the start: only lines.
+    int lastDirX = 0, lastDirY = 0;
     auto restartWorld = [&]() {
         GameOptions o;
         o.noEnemy = game.noEnemyMode;
@@ -238,6 +240,7 @@ int main(int argc, char** argv) {
         lastTurnSeq = game.turnSeq;
         lastClimbSeq = game.climbSeq;
         clickLocked = false;
+        lastDirX = lastDirY = 0;
     };
 
     while (!WindowShouldClose()) {
@@ -463,57 +466,51 @@ int main(int argc, char** argv) {
             camY += (ty - camY) * k;
         }
 
+        // Track the direction of travel. "Front" means the way the player is going (or the
+        // last way it went when stopped). At the start there is no front: lines only.
+        if (game.player.movX != 0 || game.player.movY != 0) {
+            lastDirX = game.player.movX;
+            lastDirY = game.player.movY;
+        }
+
         // Mouse guide: a grid line to move along, a spin arrow in front of the player, or a
         // small spin arrow at a corner. The guide follows the drawn player.
         auto instrFromMouse = [&](float scx, float scy) -> MouseInstr {
             MouseInstr in;
-            const int fvx[4] = {-1, 0, 1, 0};
-            const int fvy[4] = {0, -1, 0, 1};
-            int facing = ((game.player.facing % 4) + 4) % 4;
             Vector2 mp = GetMousePosition();
             float dx = mp.x - scx, dy = mp.y - scy;
             float ax = std::fabs(dx), ay = std::fabs(dy);
             float big = std::max(ax, ay);
             if (big < 12.0f) return in; // cursor on the player: no instruction
-            // Roughly diagonal: dominant NS and EW distances are within 20%.
-            if (std::fabs(ax - ay) <= 0.2f * big) {
-                int cx = dx > 0 ? 1 : -1, cy = dy > 0 ? 1 : -1;
-                int hIdx = cx > 0 ? 2 : 0; // right / left
-                int vIdx = cy > 0 ? 3 : 1; // down / up
-                auto turnsTo = [&](int target, int& dir) {
-                    int cw = (target - facing + 4) % 4;
-                    int ccw = (facing - target + 4) % 4;
-                    if (cw == 0) { dir = 0; return 0; }
-                    if (cw <= ccw) { dir = 1; return cw; }
-                    dir = -1;
-                    return ccw;
-                };
-                int d1 = 0, d2 = 0;
-                int t1 = turnsTo(hIdx, d1), t2 = turnsTo(vIdx, d2);
-                int target;
-                if (t1 == 0) target = vIdx;
-                else if (t2 == 0) target = hIdx;
-                else target = (t1 <= t2) ? hIdx : vIdx;
-                int dir = 0;
-                int turns = turnsTo(target, dir);
-                if (turns == 0) { turns = 1; dir = 1; } // never a zero turn
-                in.kind = 3;
-                in.cornerX = cx;
-                in.cornerY = cy;
-                in.spinDir = dir;
-                in.spinTurns = turns;
-                return in;
-            }
             int mvx = 0, mvy = 0;
             if (ax >= ay) mvx = dx > 0 ? 1 : -1;
             else mvy = dy > 0 ? 1 : -1;
-            if (mvx == fvx[facing] && mvy == fvy[facing]) {
-                // In front of the player: spin. The side of the centre line sets the direction.
-                float cross = fvx[facing] * dy - fvy[facing] * dx;
+            if (lastDirX == 0 && lastDirY == 0) {
+                // No travel direction yet: only lines, never a spin.
+                in.kind = 1;
+                in.dirX = mvx;
+                in.dirY = mvy;
+                return in;
+            }
+            // Forward and right components relative to the direction of travel (screen y down).
+            float fwd = dx * lastDirX + dy * lastDirY;
+            float rgt = -dx * lastDirY + dy * lastDirX;
+            bool diagonal = std::fabs(ax - ay) <= 0.2f * big;
+            if (diagonal) {
+                // Front diagonal: one turn. Back diagonal: two turns. Right is clockwise.
+                in.kind = 3;
+                in.cornerX = dx > 0 ? 1 : -1;
+                in.cornerY = dy > 0 ? 1 : -1;
+                in.spinDir = rgt > 0.0f ? 1 : -1;
+                in.spinTurns = fwd > 0.0f ? 1 : 2;
+                return in;
+            }
+            if (mvx == lastDirX && mvy == lastDirY) {
+                // Cursor directly in front of the travel direction: spin one turn.
                 in.kind = 2;
-                in.dirX = fvx[facing];
-                in.dirY = fvy[facing];
-                in.spinDir = cross >= 0.0f ? 1 : -1;
+                in.dirX = lastDirX;
+                in.dirY = lastDirY;
+                in.spinDir = rgt >= 0.0f ? 1 : -1;
                 in.spinTurns = 1;
                 return in;
             }
