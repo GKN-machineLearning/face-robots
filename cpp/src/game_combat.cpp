@@ -600,10 +600,11 @@ int Game::bestKnifeRotation(const Robot& R, int dx, int dy) const {
 
 void Game::enemyThink(Robot& E) {
     if (!E.alive || E.dead || !land) return;
-    if (player.dead || !player.alive || player.isEditing) {
+    if (player.dead || !player.alive) {
         E.movX = E.movY = 0;
         return;
     }
+    // The enemy keeps playing while the player edits (no free pause for the player).
 
     if (E.blindTimer > 0) {
         // Blinded: stumble in a random direction now and then.

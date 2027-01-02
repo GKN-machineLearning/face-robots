@@ -415,74 +415,84 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-// Draw a spin arrow centred at (cx, cy) in screen pixels. spinDir +1 draws clockwise, -1
-// anticlockwise. The shape is halfway between a circular arc and a straight chord arrow, so the
-// turn direction is easy to see. turns > 1 is marked with a small "x2".
-static void drawArcArrow(float cx, float cy, float r, int spinDir, float sweepDeg, float thick, Color col,
-                        int turns) {
+// Draw a spin arrow around the player's front corner (screen pixels). The arrow starts near the
+// middle of the front end with a small spiral, curves outwards (forwards and towards the corner)
+// and ends backwards beyond the corner with a big yellow arrowhead behind the corner. spinDir +1
+// is clockwise, -1 anticlockwise. turns == 2 draws two arrows (front corner and back corner).
+static void drawSpinArrow(float leftX, float rightX, float topY, float bottomY, int hx, int hy, int spinDir,
+                          int turns, float r0, float r1, float thick, Color col) {
     if (spinDir == 0) spinDir = -1;
-    const float startDeg = -135.0f * spinDir;
-    const float endDeg = startDeg + sweepDeg * spinDir;
-    const float rad = 0.017453292519943295f;
-    const float w = 0.5f; // 0 = pure arc, 1 = straight chord
-    const float r0 = r * 1.20f, r1 = r * 0.95f;
-    const float a0 = startDeg * rad, a1 = endDeg * rad;
-    Vector2 p0{cx + std::cos(a0) * r0, cy + std::sin(a0) * r0};
-    Vector2 p1{cx + std::cos(a1) * r1, cy + std::sin(a1) * r1};
-    auto pointAt = [&](float t) {
-        float a = (startDeg + (endDeg - startDeg) * t) * rad;
-        float rr = r0 + (r1 - r0) * t; // slight spiral inward
-        Vector2 arc{cx + std::cos(a) * rr, cy + std::sin(a) * rr};
-        Vector2 chord{p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t};
-        return Vector2{arc.x * (1.0f - w) + chord.x * w, arc.y * (1.0f - w) + chord.y * w};
-    };
-    const int segs = 40;
-    Vector2 prev{-1.0f, -1.0f}, nearEnd{p1.x, p1.y};
-    for (int i = 0; i <= segs; i++) {
-        float t = (float)i / segs;
-        Vector2 p = pointAt(t);
-        if (i > 0) DrawLineEx(prev, p, thick * (0.55f + 0.70f * t), col);
-        if (i == segs - 1) nearEnd = p;
-        prev = p;
+    if (turns < 1) turns = 1;
+    if (turns > 3) turns = 3;
+    float ux = (float)hx, uy = (float)hy;       // forward
+    float rvx = -uy, rvy = ux;                  // right of forward (screen y down)
+    float vx = spinDir > 0 ? rvx : -rvx;        // side we turn towards
+    float vy = spinDir > 0 ? rvy : -rvy;
+    // Front edge midpoint and the distance to the back edge.
+    float frontC, backC, midAcross, extentV;
+    if (hx != 0) {
+        frontC = hx > 0 ? rightX : leftX;
+        backC = hx > 0 ? leftX : rightX;
+        midAcross = (topY + bottomY) * 0.5f;
+        extentV = vy > 0 ? (bottomY - midAcross) : (midAcross - topY);
+    } else {
+        frontC = hy > 0 ? bottomY : topY;
+        backC = hy > 0 ? topY : bottomY;
+        midAcross = (leftX + rightX) * 0.5f;
+        extentV = vx > 0 ? (rightX - midAcross) : (midAcross - leftX);
     }
-    // Big bright yellow arrowhead at the end of the arrow, pointing along its tangent.
-    Vector2 end = prev;
-    Vector2 tang{end.x - nearEnd.x, end.y - nearEnd.y};
-    float tl = std::sqrt(tang.x * tang.x + tang.y * tang.y);
-    if (tl < 0.001f) tang = Vector2{1.0f, 0.0f};
-    else tang = Vector2{tang.x / tl, tang.y / tl};
-    Vector2 nrm{-tang.y, tang.x};
-    float hl = std::max(26.0f, r * 1.10f), hw = std::max(17.0f, r * 0.62f);
-    Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
-    Vector2 b1{end.x + nrm.x * hw, end.y + nrm.y * hw};
-    Vector2 b2{end.x - nrm.x * hw, end.y - nrm.y * hw};
-    // Thick neck that joins the arc to the head.
-    DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.9f,
-               Color{15, 18, 22, 230});
-    DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.55f,
-               Color{255, 235, 0, 255});
-    // White outer edge and dark inner outline make the head stand out on any background.
-    float o = 5.0f;
-    Vector2 tipO{end.x + tang.x * (hl + o), end.y + tang.y * (hl + o)};
-    Vector2 b1O{end.x + nrm.x * (hw + o), end.y + nrm.y * (hw + o)};
-    Vector2 b2O{end.x - nrm.x * (hw + o), end.y - nrm.y * (hw + o)};
-    Vector2 tipW{end.x + tang.x * (hl + o + 3.0f), end.y + tang.y * (hl + o + 3.0f)};
-    Vector2 b1W{end.x + nrm.x * (hw + o + 3.0f), end.y + nrm.y * (hw + o + 3.0f)};
-    Vector2 b2W{end.x - nrm.x * (hw + o + 3.0f), end.y - nrm.y * (hw + o + 3.0f)};
-    // Draw both windings, so the head shows with or without face culling.
-    DrawTriangle(tipW, b1W, b2W, Color{255, 255, 230, 255});
-    DrawTriangle(tipW, b2W, b1W, Color{255, 255, 230, 255});
-    DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 255});
-    DrawTriangle(tipO, b2O, b1O, Color{15, 18, 22, 255});
-    Color headCol = Color{255, 235, 0, 255};
-    DrawTriangle(tip, b1, b2, headCol);
-    DrawTriangle(tip, b2, b1, headCol);
-    if (turns > 1) {
-        const char* txt = turns >= 3 ? "x3" : "x2";
-        float tw = MeasureTextEx(GetFontDefault(), txt, 18.0f, 1.0f).x;
-        Vector2 tp{cx - tw * 0.5f, cy - 9.0f};
-        DrawTextEx(GetFontDefault(), txt, tp, 18.0f, 1.0f, Color{15, 18, 22, 220});
-        DrawTextEx(GetFontDefault(), txt, {tp.x - 1.0f, tp.y - 1.0f}, 18.0f, 1.0f, col);
+    float backLen = std::fabs(frontC - backC);
+    float Wc = std::max(0.40f * TILE, extentV * 0.85f);
+    const float rad = 0.017453292519943295f;
+    const float th0 = -90.0f, th1 = 140.0f; // sweep around the corner
+    const int segs = 44;
+    for (int ai = 0; ai < turns; ai++) {
+        // Arrow 1 sits at the front corner, arrow 2 at the back corner on the same side.
+        float along = (ai == 0) ? 0.0f : -(backLen + 0.15f * TILE * (float)(ai - 1));
+        float fx = (hx != 0) ? frontC : midAcross;
+        float fy = (hx != 0) ? midAcross : frontC;
+        fx += ux * along;
+        fy += uy * along;
+        float cx = fx + vx * Wc, cy = fy + vy * Wc;
+        Vector2 prev{0.0f, 0.0f}, nearEnd{0.0f, 0.0f};
+        for (int i = 0; i <= segs; i++) {
+            float t = (float)i / segs;
+            float ang = (th0 + (th1 - th0) * t) * rad;
+            float rr = r0 + (r1 - r0) * std::pow(t, 1.35f); // small spiral start, grows outwards
+            float ca = std::cos(ang), sa = std::sin(ang);
+            Vector2 p{cx + (ca * ux + sa * vx) * rr, cy + (ca * uy + sa * vy) * rr};
+            if (i > 0) DrawLineEx(prev, p, thick * (0.50f + 0.75f * t), col);
+            if (i == segs - 1) nearEnd = p;
+            prev = p;
+        }
+        Vector2 end = prev;
+        Vector2 tang{end.x - nearEnd.x, end.y - nearEnd.y};
+        float tl = std::sqrt(tang.x * tang.x + tang.y * tang.y);
+        if (tl < 0.001f) tang = Vector2{-ux, -uy};
+        else tang = Vector2{tang.x / tl, tang.y / tl};
+        Vector2 nrm{-tang.y, tang.x};
+        float hl = std::max(22.0f, r1 * 0.95f), hw = std::max(14.0f, r1 * 0.55f);
+        Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
+        Vector2 b1{end.x + nrm.x * hw, end.y + nrm.y * hw};
+        Vector2 b2{end.x - nrm.x * hw, end.y - nrm.y * hw};
+        DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.9f,
+                   Color{15, 18, 22, 230});
+        DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.55f,
+                   Color{255, 235, 0, 255});
+        float o = 5.0f;
+        Vector2 tipO{end.x + tang.x * (hl + o), end.y + tang.y * (hl + o)};
+        Vector2 b1O{end.x + nrm.x * (hw + o), end.y + nrm.y * (hw + o)};
+        Vector2 b2O{end.x - nrm.x * (hw + o), end.y - nrm.y * (hw + o)};
+        Vector2 tipW{end.x + tang.x * (hl + o + 3.0f), end.y + tang.y * (hl + o + 3.0f)};
+        Vector2 b1W{end.x + nrm.x * (hw + o + 3.0f), end.y + nrm.y * (hw + o + 3.0f)};
+        Vector2 b2W{end.x - nrm.x * (hw + o + 3.0f), end.y - nrm.y * (hw + o + 3.0f)};
+        DrawTriangle(tipW, b1W, b2W, Color{255, 255, 230, 255});
+        DrawTriangle(tipW, b2W, b1W, Color{255, 255, 230, 255});
+        DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 255});
+        DrawTriangle(tipO, b2O, b1O, Color{15, 18, 22, 255});
+        Color headCol = Color{255, 235, 0, 255};
+        DrawTriangle(tip, b1, b2, headCol);
+        DrawTriangle(tip, b2, b1, headCol);
     }
 }
 
@@ -597,22 +607,110 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         }
     }
 
-    // Edit mode: cursor and a ghost of the block that would be placed.
+    // Edit mode: exit badge on the heart, hover highlight, ghost or crosses.
     const Robot& P = g.player;
     if (P.isEditing) {
+        float ox = 0.0f, oy = 0.0f;
+        robotDrawOffset(g, anim, &P, ox, oy);
         int ex = P.myX + P.editCurX, ey = P.myY + P.editCurY;
-        float sx = ex * TILE - camX, sy = ey * TILE - camY;
-        robotDrawOffset(g, anim, &P, sx, sy);
-        if (P.selectedType >= 0 && P.selectedType < (int)P.invTypes.size() &&
-            g.isAddable(P, P.editCurX, P.editCurY)) {
-            sprite(invSpriteId(P.invTypes[P.selectedType]), sx + TILE * 0.5f, sy + TILE * 0.5f, TILE, TILE,
-                   0.0f, Color{255, 255, 255, 120});
+        float csx = ex * TILE - camX + ox, csy = ey * TILE - camY + oy;
+        const AnimState::EditGuide& eg = anim.edit;
+        bool hoverHeart = eg.active && eg.mode == 4;
+        // Keyboard cursor (dim unless the mouse cell is the same cell).
+        if (!(eg.active && eg.gx == P.editCurX && eg.gy == P.editCurY)) {
+            DrawRectangleLinesEx({csx + 2.0f, csy + 2.0f, TILE - 4.0f, TILE - 4.0f}, 2.0f,
+                                 Color{255, 230, 60, 90});
         }
-        DrawRectangleLinesEx({sx + 1.0f, sy + 1.0f, TILE - 2.0f, TILE - 2.0f}, 3.0f, Color{255, 230, 60, 235});
+        // Exit icon over the heart cell: bright pulsing box plus an EXIT badge.
+        {
+            int hx = P.myX + P.heartX, hy = P.myY + P.heartY;
+            float hxs = hx * TILE - camX + ox, hys = hy * TILE - camY + oy;
+            float pulse = 0.5f + 0.5f * std::sin((float)GetTime() * 6.0f);
+            Color ec = hoverHeart ? Color{255, 255, 190, 255} : Color{140, 235, 255, 230};
+            DrawRectangle((int)hxs + 2, (int)hys + 2, (int)TILE - 4, (int)TILE - 4,
+                          hoverHeart ? Color{255, 255, 120, 90} : Color{80, 190, 220, 50});
+            DrawRectangleLinesEx({hxs - 3.0f - pulse * 2.0f, hys - 3.0f - pulse * 2.0f,
+                                  TILE + 6.0f + pulse * 4.0f, TILE + 6.0f + pulse * 4.0f},
+                                 hoverHeart ? 5.0f : 3.0f, ec);
+            const char* txt = "EXIT";
+            float fs = 14.0f;
+            float tw = MeasureTextEx(GetFontDefault(), txt, fs, 1.0f).x;
+            float bx = hxs + TILE * 0.5f - tw * 0.5f - 5.0f;
+            float by = hys + TILE - 4.0f;
+            DrawRectangle((int)bx, (int)by, (int)tw + 10, 18, Color{12, 16, 20, 235});
+            DrawRectangleLinesEx({bx, by, tw + 10.0f, 18.0f}, 1.5f, ec);
+            label(txt, bx + 5.0f, by + 2.0f, fs, ec);
+        }
+        if (eg.active) {
+            float sx = (P.myX + eg.gx) * TILE - camX + ox;
+            float sy = (P.myY + eg.gy) * TILE - camY + oy;
+            Color hilite = Color{255, 230, 60, 235};
+            auto drawRedCross = [&](float x, float y, float size, float w) {
+                Vector2 a1{x - size, y - size}, a2{x + size, y + size};
+                Vector2 b1{x - size, y + size}, b2{x + size, y - size};
+                DrawLineEx(a1, a2, w + 4.0f, Color{15, 18, 22, 230});
+                DrawLineEx(b1, b2, w + 4.0f, Color{15, 18, 22, 230});
+                DrawLineEx(a1, a2, w, Color{255, 45, 45, 255});
+                DrawLineEx(b1, b2, w, Color{255, 45, 45, 255});
+            };
+            if (eg.mode == 1) {
+                // Empty cell: ghost of the current addee, turned to its placement direction.
+                DrawRectangle((int)sx + 2, (int)sy + 2, (int)TILE - 4, (int)TILE - 4, Color{255, 240, 90, 60});
+                DrawRectangleLinesEx({sx + 1.0f, sy + 1.0f, TILE - 2.0f, TILE - 2.0f}, 3.0f, hilite);
+                float rot = 0.0f;
+                if (eg.pointX == 1) rot = 180.0f;
+                else if (eg.pointY == -1) rot = 90.0f;
+                else if (eg.pointY == 1) rot = 270.0f;
+                sprite(invSpriteId(eg.type), sx + TILE * 0.5f, sy + TILE * 0.5f, TILE, TILE, rot,
+                       Color{255, 255, 255, 150});
+            } else if (eg.mode == 2) {
+                // Occupied cell that can be removed: highlight plus a big red cross.
+                DrawRectangleLinesEx({sx + 1.0f, sy + 1.0f, TILE - 2.0f, TILE - 2.0f}, 3.0f, hilite);
+                drawRedCross(sx + TILE * 0.5f, sy + TILE * 0.5f, TILE * 0.34f, 5.0f);
+            } else if (eg.mode == 3) {
+                // Impossible spot: small red cross in the corner of the cell.
+                DrawRectangleLinesEx({sx + 2.0f, sy + 2.0f, TILE - 4.0f, TILE - 4.0f}, 2.0f,
+                                     Color{255, 230, 60, 110});
+                drawRedCross(sx + TILE - 10.0f, sy + TILE - 10.0f, 5.0f, 3.0f);
+            }
+        }
     }
 
-    // Mouse guide: a highlighted grid line, a spin arrow in front of the player, or a small
-    // spin arrow at a corner. A clicked guide is highlighted much more strongly.
+    // Motor guide: red box around a motor and its arm, motor cell highlighted.
+    if (anim.motor.active) {
+        const AnimState::MotorGuide& m = anim.motor;
+        float ox = 0.0f, oy = 0.0f;
+        robotDrawOffset(g, anim, &P, ox, oy);
+        float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+        for (const auto& c : m.cells) {
+            float sx = (P.myX + c.first) * TILE - camX + ox;
+            float sy = (P.myY + c.second) * TILE - camY + oy;
+            minX = std::min(minX, sx);
+            minY = std::min(minY, sy);
+            maxX = std::max(maxX, sx + TILE);
+            maxY = std::max(maxY, sy + TILE);
+        }
+        if (maxX > minX) {
+            Color rc = m.locked ? Color{255, 130, 100, 255} : Color{255, 55, 55, 235};
+            if (m.locked) {
+                DrawRectangle((int)minX - 8, (int)minY - 8, (int)(maxX - minX) + 16, (int)(maxY - minY) + 16,
+                              Color{255, 70, 50, 100});
+                DrawRectangle((int)minX, (int)minY, (int)(maxX - minX), (int)(maxY - minY),
+                              Color{255, 80, 60, 70});
+            }
+            DrawRectangleLinesEx({minX - 4.0f, minY - 4.0f, maxX - minX + 8.0f, maxY - minY + 8.0f},
+                                 m.locked ? 5.0f : 3.0f, rc);
+            // The motor itself: bright red fill and border.
+            float msx = (P.myX + m.motorX) * TILE - camX + ox;
+            float msy = (P.myY + m.motorY) * TILE - camY + oy;
+            DrawRectangle((int)msx + 2, (int)msy + 2, (int)TILE - 4, (int)TILE - 4,
+                          m.locked ? Color{255, 110, 70, 170} : Color{255, 60, 40, 105});
+            DrawRectangleLinesEx({msx + 1.0f, msy + 1.0f, TILE - 2.0f, TILE - 2.0f}, m.locked ? 4.0f : 3.0f, rc);
+        }
+    }
+
+    // Mouse guide: a highlighted grid line or a spin arrow from the front corner to behind it.
+    // A clicked guide is highlighted much more strongly.
     const AnimState::MouseGuide& mg = anim.mouse;
     Color guideCol = mg.locked ? Color{255, 255, 190, 255} : Color{255, 230, 70, 195};
     if (mg.kind == 1) {
@@ -625,26 +723,13 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         float thick = mg.locked ? 9.0f : 3.5f;
         if (vert) DrawLineEx({linePos - camX, 0.0f}, {linePos - camX, (float)H}, thick, guideCol);
         else DrawLineEx({0.0f, linePos - camY}, {(float)W, linePos - camY}, thick, guideCol);
-    } else if (mg.kind == 2) {
-        // In front of the player, just outside the body.
-        float dist = 0.35f * TILE;
-        float cx = mg.px, cy = mg.py;
-        if (mg.dirX > 0) cx = mg.rightX + dist;
-        else if (mg.dirX < 0) cx = mg.leftX - dist;
-        else if (mg.dirY > 0) cy = mg.bottomY + dist;
-        else if (mg.dirY < 0) cy = mg.topY - dist;
-        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.75f, mg.spinDir, 150.0f, 12.0f,
-                                    Color{255, 235, 90, 110}, 0);
-        drawArcArrow(cx - camX, cy - camY, TILE * 0.75f, mg.spinDir, 150.0f, mg.locked ? 8.0f : 4.5f,
-                     guideCol, mg.spinTurns);
-    } else if (mg.kind == 3) {
-        // Small arrow at the body corner.
-        float cx = (mg.cornerX > 0 ? mg.rightX : mg.leftX) + mg.cornerX * 0.30f * TILE;
-        float cy = (mg.cornerY > 0 ? mg.bottomY : mg.topY) + mg.cornerY * 0.30f * TILE;
-        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.50f, mg.spinDir, 150.0f, 10.0f,
-                                    Color{255, 235, 90, 110}, 0);
-        drawArcArrow(cx - camX, cy - camY, TILE * 0.50f, mg.spinDir, 150.0f, mg.locked ? 6.0f : 3.5f,
-                     guideCol, mg.spinTurns);
+    } else if (mg.kind == 2 || mg.kind == 3) {
+        float lx = mg.leftX - camX, rx = mg.rightX - camX, ty = mg.topY - camY, by = mg.bottomY - camY;
+        float r0 = 0.13f * TILE, r1 = (mg.kind == 2 ? 0.58f : 0.48f) * TILE;
+        if (mg.locked) drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0 * 1.20f,
+                                     r1 * 1.15f, 11.0f, Color{255, 235, 90, 110});
+        drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0, r1,
+                      mg.locked ? 7.5f : 4.5f, guideCol);
     }
 }
 
@@ -676,10 +761,16 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
     }
     label(obj.c_str(), 16.0f, 46.0f, 20.0f, Color{255, 215, 70, 255});
 
-    // ---- test mode: show the letters, and that the enemy is frozen
+    // ---- test mode: show the state, and clickable test buttons (same as the keyboard keys)
     if (g.testMode) {
-        label("TEST MODE (enemy frozen)  M motor | J spring | B blinder | R scrambler | L ladder | K crystal | C collectables | T exit",
-              16.0f, 74.0f, 18.0f, Color{120, 230, 230, 255});
+        label("TEST MODE (enemy frozen) - click a button or press its key", 16.0f, 74.0f, 16.0f,
+              Color{120, 230, 230, 255});
+    }
+    for (const UiButton& b : uiButtons(g, W)) {
+        bool on = g.testMode && std::strcmp(b.id, "T") == 0;
+        DrawRectangleRec(b.rect, on ? Color{34, 92, 104, 240} : Color{26, 34, 44, 230});
+        DrawRectangleLinesEx(b.rect, 2.0f, on ? Color{150, 245, 255, 255} : Color{90, 150, 170, 230});
+        label(b.label, b.rect.x + 8.0f, b.rect.y + 5.0f, 16.0f, on ? Color{200, 255, 255, 255} : RAYWHITE);
     }
 
     // ---- bottom panel: inventory, status, control hints
@@ -741,6 +832,10 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
             "  Q / E           turn the robot left / right",
             "  Mouse           hover a side to highlight a move line, then click",
             "                  hover in front / a corner for a spin arrow, then click",
+            "                  hover a motor or its arm for a red box, then click to fire",
+            "  Right click     enter edit mode (in edit mode: next addee block)",
+            "  Edit mouse      hover empty cell: ghost, click add | occupied: click remove",
+            "                  click the EXIT heart to leave edit mode | outside: click a line",
             "  N               restart in a new random world",
             "  Space           stop and toggle edit mode",
             "  Enter           take the stairs (edit mode: place block)",
@@ -773,6 +868,60 @@ void GuiRenderer::drawHud(const Game& g, int W, int H) const {
             label(lines[i], bx + 24.0f, by + 18.0f + i * 26.0f, 20.0f,
                   i == 0 ? Color{120, 230, 230, 255} : RAYWHITE);
     }
+}
+
+float hudPanelTop(const Game& g, int screenW, int screenH) {
+    const int n = (int)g.player.invTypes.size();
+    const float slotW = 62.0f;
+    int perRow = std::max(1, (int)((screenW - 40.0f) / slotW));
+    int rows = std::max(1, (n + perRow - 1) / perRow);
+    float panelH = 10.0f + rows * 46.0f + 2.0f + 24.0f + 40.0f + 10.0f;
+    return (float)screenH - panelH;
+}
+
+std::vector<UiButton> uiButtons(const Game&, int screenW) {
+    struct Def {
+        const char* id;
+        const char* label;
+    };
+    static const Def defs[] = {{"T", "T Test"},       {"M", "M Motor"},     {"J", "J Spring"},
+                               {"B", "B Blinder"},    {"R", "R Scrambler"}, {"L", "L Ladder"},
+                               {"K", "K Crystal"},    {"C", "C Collect"}};
+    const int n = (int)(sizeof(defs) / sizeof(defs[0]));
+    float widths[16];
+    float total = 0.0f;
+    for (int i = 0; i < n; i++) {
+        widths[i] = MeasureTextEx(GetFontDefault(), defs[i].label, 16.0f, 1.0f).x + 16.0f;
+        total += widths[i] + 6.0f;
+    }
+    float x = (float)screenW - total - 8.0f;
+    if (x < 8.0f) x = 8.0f;
+    std::vector<UiButton> out;
+    for (int i = 0; i < n; i++) {
+        out.push_back(UiButton{defs[i].id, Rectangle{x, 70.0f, widths[i], 28.0f}, defs[i].label});
+        x += widths[i] + 6.0f;
+    }
+    return out;
+}
+
+bool mouseOverUi(const Game& g, int screenW, int screenH, float mx, float my) {
+    if (my >= hudPanelTop(g, screenW, screenH)) return true;
+    for (const UiButton& b : uiButtons(g, screenW))
+        if (mx >= b.rect.x && my >= b.rect.y && mx <= b.rect.x + b.rect.width &&
+            my <= b.rect.y + b.rect.height)
+            return true;
+    return false;
+}
+
+void pressUiButton(Game& g, const char* id) {
+    if (std::strcmp(id, "T") == 0) g.toggleTestMode();
+    else if (std::strcmp(id, "M") == 0) g.changeTestShape("motor");
+    else if (std::strcmp(id, "J") == 0) g.changeTestShape("spring");
+    else if (std::strcmp(id, "B") == 0) g.changeTestShape("blinder");
+    else if (std::strcmp(id, "R") == 0) g.changeTestShape("scrambler");
+    else if (std::strcmp(id, "L") == 0) g.changeTestShape("ladder");
+    else if (std::strcmp(id, "K") == 0) g.changeTestShape("crystal");
+    else if (std::strcmp(id, "C") == 0) g.addTestCollectables();
 }
 
 void drawnHeartCenter(const Game& g, const AnimState& anim, const Robot& R, float& outX, float& outY) {

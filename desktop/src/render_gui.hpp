@@ -64,6 +64,25 @@ struct AnimState {
         float fromX = 0.0f, fromY = 0.0f;        // pre-climb heart center, world pixels
     } climb;
 
+    // Mouse edit guide (edit mode): hover cell with an add ghost, a remove cross, an impossible
+    // cross, or the exit icon on the heart.
+    struct EditGuide {
+        bool active = false;
+        int gx = 0, gy = 0;          // robot-grid cell
+        int mode = 0;                // 1 add ghost, 2 remove block, 3 impossible, 4 exit heart
+        std::string type;            // addee type for the ghost
+        int pointX = 0, pointY = 0;  // ghost pointing direction
+    } edit;
+
+    // Mouse motor guide: red box around a motor and its arm, motor highlighted.
+    struct MotorGuide {
+        bool active = false;
+        bool locked = false;                     // clicked: strong highlight until the next tick
+        bool isSpring = false;
+        int motorX = 0, motorY = 0;              // robot-grid cell of the motor or spring
+        std::vector<std::pair<int, int>> cells;  // robot-grid cells of the motor and its arm
+    } motor;
+
     // Mouse instruction drawn over the arena: a grid line to move along, a spin arrow in
     // front of the player, or a small spin arrow at a corner.
     struct MouseGuide {
@@ -80,6 +99,19 @@ struct AnimState {
 
 // Drawn center (world pixels) of a robot's heart cell, with slide and turn animation. The camera uses it.
 void drawnHeartCenter(const Game& g, const AnimState& anim, const Robot& R, float& outX, float& outY);
+
+// Clickable HUD buttons (test mode controls). Shared by the drawing code and the mouse handler.
+struct UiButton {
+    const char* id;
+    Rectangle rect;
+    const char* label;
+};
+std::vector<UiButton> uiButtons(const Game& g, int screenW);
+// Top pixel of the bottom HUD panel (inventory, status, hints).
+float hudPanelTop(const Game& g, int screenW, int screenH);
+bool mouseOverUi(const Game& g, int screenW, int screenH, float mx, float my);
+// Run the game action of a HUD button id (test mode and test shapes).
+void pressUiButton(Game& g, const char* id);
 
 struct GuiRenderer {
     std::map<std::string, Texture2D> tex;

@@ -1646,7 +1646,8 @@ void Game::enterEdit(Robot& R) {
     R.editCurX = R.heartX;
     R.editCurY = R.heartY;
     if (R.selectedType >= (int)R.invTypes.size()) R.selectedType = -1;
-    setMessage("EDIT MODE: Enter add, X delete, 1-9 pick, Space done", "yellow", 40);
+    if (R.selectedType < 0 && !R.invTypes.empty()) R.selectedType = 0; // default addee
+    setMessage("EDIT MODE: click add/remove, right click next block, heart or Space done", "yellow", 40);
 }
 
 void Game::leaveEdit(Robot& R) {
@@ -1706,6 +1707,63 @@ bool Game::placeEditBlock(Robot& R, int gx, int gy) {
     setMessage("Added a " + type + ".", "green", 6);
     if (type == "ladder") checkObjectiveEvents("ladder");
     return true;
+}
+
+void Game::editPreviewPoint(const Robot& R, int gx, int gy, const std::string& type, int& outX, int& outY) const {
+    outX = 0;
+    outY = 0;
+    Block* nb = makeBlock(type, const_cast<Robot*>(&R), gx, gy);
+    bool usePoints = nb->usePoints, isWeapon = nb->isWeapon;
+    delete nb;
+    if (!usePoints) return;
+    auto cellAt = [&](int x, int y) -> const Block* {
+        if (x < 0 || y < 0 || x >= R.gridSize || y >= R.gridSize) return nullptr;
+        return R.grid[x][y];
+    };
+    auto springAt = [&](int x, int y) {
+        const Block* c = cellAt(x, y);
+        return c && c->type == "spring";
+    };
+    auto weaponAt = [&](int x, int y) {
+        const Block* c = cellAt(x, y);
+        return c && c->isWeapon && c->type != "blinder" && c->type != "scrambler";
+    };
+    int dir = -1; // same mapping as calculatePoints
+    if (type == "spring") {
+        if (weaponAt(gx - 1, gy)) dir = 3;
+        else if (weaponAt(gx + 1, gy)) dir = 1;
+        else if (weaponAt(gx, gy - 1)) dir = 2;
+        else if (weaponAt(gx, gy + 1)) dir = 0;
+    }
+    if (dir == -1 && isWeapon) {
+        if (springAt(gx - 1, gy)) dir = 1;
+        else if (springAt(gx + 1, gy)) dir = 0;
+        else if (springAt(gx, gy - 1)) dir = 3;
+        else if (springAt(gx, gy + 1)) dir = 2;
+    }
+    if (dir == -1) {
+        auto baseAt = [&](int x, int y) {
+            const Block* c = cellAt(x, y);
+            return c && c->isBase;
+        };
+        bool baseL = baseAt(gx - 1, gy), baseR = baseAt(gx + 1, gy);
+        bool baseU = baseAt(gx, gy - 1), baseD = baseAt(gx, gy + 1);
+        if (baseL && !baseR) dir = 0;
+        else if (baseR && !baseL) dir = 1;
+        else if (!baseL && !baseR) {
+            if (baseU && !baseD) dir = 2;
+            else if (baseD && !baseU) dir = 3;
+            else if (baseU && baseD) dir = 3;
+        } else {
+            if (baseU && !baseD) dir = 2;
+            else if (baseD && !baseU) dir = 3;
+            else dir = 3;
+        }
+    }
+    if (dir == 0) { outX = 1; outY = 0; }
+    else if (dir == 1) { outX = -1; outY = 0; }
+    else if (dir == 2) { outX = 0; outY = 1; }
+    else if (dir == 3) { outX = 0; outY = -1; }
 }
 
 bool Game::deleteEditBlock(Robot& R, int gx, int gy) {

@@ -203,6 +203,8 @@ struct Game {
     bool placeEditBlock(Robot& R, int gx, int gy);
     bool deleteEditBlock(Robot& R, int gx, int gy);
     void moveEditCursor(Robot& R, int dx, int dy);
+    // Predicted pointing direction of a block added at (gx, gy), without changing the grid.
+    void editPreviewPoint(const Robot& R, int gx, int gy, const std::string& type, int& outX, int& outY) const;
 
     // Specials.
     bool fireSelected(Robot& R);

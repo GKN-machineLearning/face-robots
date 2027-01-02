@@ -224,6 +224,15 @@ int main(int argc, char** argv) {
     MouseInstr lockedInstr;
     // Direction of travel (the last direction the player moved). 0,0 at the start: only lines.
     int lastDirX = 0, lastDirY = 0;
+    // Clicked line in edit mode: leave edit and move at the next tick.
+    bool pendingEditExit = false;
+    int pendingEditMoveX = 0, pendingEditMoveY = 0;
+    // Clicked motor: stays strongly highlighted until the next tick.
+    struct LockedMotor {
+        bool active = false;
+        int motorX = 0, motorY = 0;
+        std::vector<std::pair<int, int>> cells;
+    } lockedMotor;
     auto restartWorld = [&]() {
         GameOptions o;
         o.noEnemy = game.noEnemyMode;
@@ -241,6 +250,8 @@ int main(int argc, char** argv) {
         lastClimbSeq = game.climbSeq;
         clickLocked = false;
         lastDirX = lastDirY = 0;
+        pendingEditExit = false;
+        lockedMotor = LockedMotor();
     };
 
     while (!WindowShouldClose()) {
@@ -329,8 +340,15 @@ int main(int argc, char** argv) {
                 int eOldHX = game.enemy.heartX, eOldHY = game.enemy.heartY;
                 bool eWas = game.enemyExists && !game.enemy.dead;
                 long long seedBefore = game.curSeed;
+                if (pendingEditExit) {
+                    // A move line was clicked in edit mode: leave edit and move in this tick.
+                    pendingEditExit = false;
+                    if (game.player.isEditing) game.leaveEdit(game.player);
+                    game.inputMove(pendingEditMoveX, pendingEditMoveY);
+                }
                 game.tick();
                 clickLocked = false; // the clicked instruction ran in this tick
+                lockedMotor.active = false; // the clicked motor ran in this tick
                 takeArmSlides();
 
                 // Turns that happened in this tick, with the old heart cell for the position shift.
@@ -438,15 +456,7 @@ int main(int argc, char** argv) {
         float playH = (float)H - 140.0f; // the HUD panel covers the bottom of the screen
         if (playH < 200.0f) playH = (float)H * 0.6f;
         float fxc, fyc; // target point, in world pixels
-        if (game.player.isEditing) {
-            float inv = 1.0f - anim.alpha;
-            float px = game.player.myX + anim.playerFromDx * inv; // drawn player position, in cells
-            float py = game.player.myY + anim.playerFromDy * inv;
-            fxc = (px + game.player.editCurX + 0.5f) * TILE;
-            fyc = (py + game.player.editCurY + 0.5f) * TILE;
-        } else {
-            drawnHeartCenter(game, anim, game.player, fxc, fyc);
-        }
+        drawnHeartCenter(game, anim, game.player, fxc, fyc);
         float tx = fxc - W * 0.5f;
         float ty = fyc - playH * 0.5f;
         float worldW = game.numPiecesX * TILE, worldH = game.numPiecesY * TILE;
@@ -499,6 +509,8 @@ int main(int argc, char** argv) {
             if (diagonal) {
                 // Front diagonal: one turn. Back diagonal: two turns. Right is clockwise.
                 in.kind = 3;
+                in.dirX = lastDirX; // heading: the arrow curls around the corner of the travel direction
+                in.dirY = lastDirY;
                 in.cornerX = dx > 0 ? 1 : -1;
                 in.cornerY = dy > 0 ? 1 : -1;
                 in.spinDir = rgt > 0.0f ? 1 : -1;
@@ -520,40 +532,230 @@ int main(int argc, char** argv) {
             return in;
         };
 
-        MouseInstr gi;
-        bool guideAllowed = !game.paused && !game.player.isEditing && game.player.alive && !game.player.dead &&
-                            !anim.stair.owner && !game.pendingPlayerRestart;
-        if (clickLocked) {
-            gi = lockedInstr;
-        } else if (guideAllowed) {
-            gi = instrFromMouse(fxc - camX, fyc - camY);
-            if (gi.kind != 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                if (gi.kind == 1) game.inputMove(gi.dirX, gi.dirY);
-                else game.inputRotate(gi.spinDir * gi.spinTurns);
-                lockedInstr = gi;
-                clickLocked = true;
-                gi = lockedInstr;
+        // ---- Mouse handling: edit guide, motor guide, or move/spin guide.
+        Vector2 mp = GetMousePosition();
+        bool overUi = mouseOverUi(game, W, H, mp.x, mp.y);
+        const Robot& P = game.player;
+        float scx = fxc - camX, scy = fyc - camY;
+
+        // HUD buttons (test mode and test shapes).
+        bool uiClick = false;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && overUi) {
+            for (const UiButton& b : uiButtons(game, W)) {
+                if (mp.x >= b.rect.x && mp.y >= b.rect.y && mp.x <= b.rect.x + b.rect.width &&
+                    mp.y <= b.rect.y + b.rect.height) {
+                    pressUiButton(game, b.id);
+                    uiClick = true;
+                    break;
+                }
             }
         }
-        anim.mouse = AnimState::MouseGuide();
-        if (gi.kind != 0) {
-            AnimState::MouseGuide mg;
-            mg.kind = gi.kind;
-            mg.dirX = gi.dirX;
-            mg.dirY = gi.dirY;
-            mg.spinDir = gi.spinDir;
-            mg.spinTurns = gi.spinTurns;
-            mg.cornerX = gi.cornerX;
-            mg.cornerY = gi.cornerY;
-            mg.locked = clickLocked;
+
+        bool baseOk = !game.paused && P.alive && !P.dead && !anim.stair.owner && !game.pendingPlayerRestart;
+        bool guideAllowed = baseOk && !P.isEditing;
+        bool rightPressed = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+        if (baseOk && !overUi && !clickLocked) {
+            if (P.isEditing) {
+                // Right click cycles the addee block type.
+                if (rightPressed) {
+                    int n = (int)P.invTypes.size();
+                    if (n > 0) {
+                        int cur = P.selectedType;
+                        int next = (cur < 0 || cur >= n - 1) ? 0 : cur + 1;
+                        game.inputSelectInventory(next);
+                    }
+                }
+            } else if (rightPressed && guideAllowed) {
+                game.inputEditToggle(); // right click enters edit mode
+            }
+        }
+
+        auto robotCellAtMouse = [&](int& gx, int& gy) {
+            gx = (int)std::floor((mp.x + camX) / TILE) - P.myX;
+            gy = (int)std::floor((mp.y + camY) / TILE) - P.myY;
+        };
+        auto fillMouseGuide = [&](AnimState::MouseGuide& mg, const MouseInstr& in, bool locked) {
+            mg.kind = in.kind;
+            mg.dirX = in.dirX;
+            mg.dirY = in.dirY;
+            mg.spinDir = in.spinDir;
+            mg.spinTurns = in.spinTurns;
+            mg.cornerX = in.cornerX;
+            mg.cornerY = in.cornerY;
+            mg.locked = locked;
             mg.px = fxc;
             mg.py = fyc;
-            const Robot& P = game.player;
             mg.leftX = fxc + (P.minX - P.heartX - 0.5f) * TILE;
             mg.rightX = fxc + (P.maxX - P.heartX + 0.5f) * TILE;
             mg.topY = fyc + (P.minY - P.heartY - 0.5f) * TILE;
             mg.bottomY = fyc + (P.maxY - P.heartY + 0.5f) * TILE;
-            anim.mouse = mg;
+        };
+
+        MouseInstr gi;
+        anim.mouse = AnimState::MouseGuide();
+        anim.edit = AnimState::EditGuide();
+        anim.motor = AnimState::MotorGuide();
+
+        if (clickLocked) {
+            // Show the clicked highlight strongly until the next tick.
+            gi = lockedInstr;
+            if (gi.kind != 0) {
+                AnimState::MouseGuide mg;
+                fillMouseGuide(mg, gi, true);
+                anim.mouse = mg;
+            }
+            if (lockedMotor.active) {
+                AnimState::MotorGuide mgu;
+                mgu.active = true;
+                mgu.locked = true;
+                mgu.motorX = lockedMotor.motorX;
+                mgu.motorY = lockedMotor.motorY;
+                mgu.cells = lockedMotor.cells;
+                anim.motor = mgu;
+            }
+        } else if (P.isEditing) {
+            if (baseOk && !overUi && !uiClick) {
+                int gx = 0, gy = 0;
+                robotCellAtMouse(gx, gy);
+                bool insideBounds = gx >= P.minX - 1 && gx <= P.maxX + 1 && gy >= P.minY - 1 && gy <= P.maxY + 1;
+                if (insideBounds) {
+                    // Keep the keyboard cursor on the mouse cell for Enter / X.
+                    game.player.editCurX = std::max(-1, std::min(gx, P.gridSize));
+                    game.player.editCurY = std::max(-1, std::min(gy, P.gridSize));
+                    AnimState::EditGuide eg;
+                    eg.active = true;
+                    eg.gx = gx;
+                    eg.gy = gy;
+                    bool inGrid = gx >= 0 && gy >= 0 && gx < P.gridSize && gy < P.gridSize;
+                    if (inGrid && P.heart && gx == P.heartX && gy == P.heartY) {
+                        eg.mode = 4; // exit edit mode
+                    } else if (inGrid && P.grid[gx][gy]) {
+                        eg.mode = game.connectedToHeart(game.player, gx, gy) ? 2 : 3; // remove, or impossible
+                    } else {
+                        int sel = P.selectedType;
+                        bool hasType = sel >= 0 && sel < (int)P.invTypes.size();
+                        if (hasType && game.isAddable(P, gx, gy)) {
+                            eg.mode = 1; // add ghost
+                            eg.type = P.invTypes[sel];
+                            game.editPreviewPoint(P, gx, gy, eg.type, eg.pointX, eg.pointY);
+                        } else {
+                            eg.mode = 3; // impossible
+                        }
+                    }
+                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        if (eg.mode == 4) {
+                            game.leaveEdit(game.player);
+                        } else if (eg.mode == 2) {
+                            game.deleteEditBlock(game.player, gx, gy);
+                        } else if (eg.mode == 1) {
+                            game.placeEditBlock(game.player, gx, gy);
+                        }
+                    } else {
+                        anim.edit = eg;
+                    }
+                } else {
+                    // Outside the edit bounds: highlight a move line (never a spin arrow).
+                    float dx = mp.x - scx, dy = mp.y - scy;
+                    int mvx = 0, mvy = 0;
+                    if (std::fabs(dx) >= std::fabs(dy)) mvx = dx > 0 ? 1 : -1;
+                    else mvy = dy > 0 ? 1 : -1;
+                    gi.kind = 1;
+                    gi.dirX = mvx;
+                    gi.dirY = mvy;
+                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        // Strong highlight now; leave edit mode and move at the next tick.
+                        pendingEditExit = true;
+                        pendingEditMoveX = mvx;
+                        pendingEditMoveY = mvy;
+                        lockedInstr = gi;
+                        clickLocked = true;
+                    }
+                    AnimState::MouseGuide mg;
+                    fillMouseGuide(mg, gi, clickLocked);
+                    anim.mouse = mg;
+                }
+            }
+        } else if (guideAllowed && !overUi && !uiClick) {
+            // Motor hover has priority over lines and spin arrows.
+            int gx = 0, gy = 0;
+            robotCellAtMouse(gx, gy);
+            bool motorHit = false;
+            if (gx >= 0 && gy >= 0 && gx < P.gridSize && gy < P.gridSize && P.grid[gx][gy] &&
+                P.grid[gx][gy]->owner == &P) {
+                for (Block* m : P.motors) {
+                    if (!m || m->destroyed) continue;
+                    if (m->type == "motor") {
+                        std::vector<Block*> arm;
+                        int dx = 0, dy = 0, steps = 0;
+                        game.motorArm(game.player, m, arm, dx, dy, steps);
+                        bool hit = (m->x == gx && m->y == gy);
+                        for (Block* b : arm)
+                            if (b && b->x == gx && b->y == gy) hit = true;
+                        if (!hit) continue;
+                        AnimState::MotorGuide mgu;
+                        mgu.active = true;
+                        mgu.motorX = m->x;
+                        mgu.motorY = m->y;
+                        mgu.cells.push_back({m->x, m->y});
+                        for (Block* b : arm)
+                            if (b && b != m) mgu.cells.push_back({b->x, b->y});
+                        lockedMotor = LockedMotor();
+                        lockedMotor.active = true;
+                        lockedMotor.motorX = m->x;
+                        lockedMotor.motorY = m->y;
+                        lockedMotor.cells = mgu.cells;
+                        motorHit = true;
+                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                            game.fireMotor(game.player, m);
+                            lockedInstr = MouseInstr();
+                            clickLocked = true;
+                            mgu.locked = true;
+                            anim.motor = mgu;
+                        } else {
+                            anim.motor = mgu;
+                        }
+                        break;
+                    } else if (m->type == "spring" && m->x == gx && m->y == gy) {
+                        AnimState::MotorGuide mgu;
+                        mgu.active = true;
+                        mgu.isSpring = true;
+                        mgu.motorX = m->x;
+                        mgu.motorY = m->y;
+                        mgu.cells.push_back({m->x, m->y});
+                        lockedMotor = LockedMotor();
+                        lockedMotor.active = true;
+                        lockedMotor.motorX = m->x;
+                        lockedMotor.motorY = m->y;
+                        lockedMotor.cells = mgu.cells;
+                        motorHit = true;
+                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                            game.fireSpring(game.player, m);
+                            lockedInstr = MouseInstr();
+                            clickLocked = true;
+                            mgu.locked = true;
+                            anim.motor = mgu;
+                        } else {
+                            anim.motor = mgu;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (!motorHit) {
+                gi = instrFromMouse(scx, scy);
+                if (gi.kind != 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    if (gi.kind == 1) game.inputMove(gi.dirX, gi.dirY);
+                    else game.inputRotate(gi.spinDir * gi.spinTurns);
+                    lockedInstr = gi;
+                    clickLocked = true;
+                    gi = lockedInstr;
+                }
+                if (gi.kind != 0) {
+                    AnimState::MouseGuide mg;
+                    fillMouseGuide(mg, gi, clickLocked);
+                    anim.mouse = mg;
+                }
+            }
         }
 
         BeginDrawing();
