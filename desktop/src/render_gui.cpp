@@ -415,30 +415,42 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-// Draw a circular arrow (spiral arc plus arrowhead) centred at (cx, cy) in screen pixels. spinDir
-// +1 draws clockwise, -1 anticlockwise. The arc spirals in and gets thicker toward the arrowhead.
-// turns > 1 is marked with a small "x2".
+// Draw a spin arrow centred at (cx, cy) in screen pixels. spinDir +1 draws clockwise, -1
+// anticlockwise. The shape is halfway between a circular arc and a straight chord arrow, so the
+// turn direction is easy to see. turns > 1 is marked with a small "x2".
 static void drawArcArrow(float cx, float cy, float r, int spinDir, float sweepDeg, float thick, Color col,
                         int turns) {
     if (spinDir == 0) spinDir = -1;
     const float startDeg = -135.0f * spinDir;
     const float endDeg = startDeg + sweepDeg * spinDir;
-    const int segs = 56;
     const float rad = 0.017453292519943295f;
-    Vector2 prev{-1.0f, -1.0f};
+    const float w = 0.5f; // 0 = pure arc, 1 = straight chord
+    const float r0 = r * 1.20f, r1 = r * 0.95f;
+    const float a0 = startDeg * rad, a1 = endDeg * rad;
+    Vector2 p0{cx + std::cos(a0) * r0, cy + std::sin(a0) * r0};
+    Vector2 p1{cx + std::cos(a1) * r1, cy + std::sin(a1) * r1};
+    auto pointAt = [&](float t) {
+        float a = (startDeg + (endDeg - startDeg) * t) * rad;
+        float rr = r0 + (r1 - r0) * t; // slight spiral inward
+        Vector2 arc{cx + std::cos(a) * rr, cy + std::sin(a) * rr};
+        Vector2 chord{p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t};
+        return Vector2{arc.x * (1.0f - w) + chord.x * w, arc.y * (1.0f - w) + chord.y * w};
+    };
+    const int segs = 40;
+    Vector2 prev{-1.0f, -1.0f}, nearEnd{p1.x, p1.y};
     for (int i = 0; i <= segs; i++) {
         float t = (float)i / segs;
-        float a = (startDeg + (endDeg - startDeg) * t) * rad;
-        float rr = r * (1.25f - 0.35f * t); // spiral inward toward the arrowhead
-        Vector2 p{cx + std::cos(a) * rr, cy + std::sin(a) * rr};
+        Vector2 p = pointAt(t);
         if (i > 0) DrawLineEx(prev, p, thick * (0.55f + 0.70f * t), col);
+        if (i == segs - 1) nearEnd = p;
         prev = p;
     }
-    // Big bright yellow arrowhead at the end of the arc, pointing along the tangent.
-    float ae = endDeg * rad;
-    float ar = r * 0.90f;
-    Vector2 end{cx + std::cos(ae) * ar, cy + std::sin(ae) * ar};
-    Vector2 tang{(float)spinDir * -std::sin(ae), (float)spinDir * std::cos(ae)};
+    // Big bright yellow arrowhead at the end of the arrow, pointing along its tangent.
+    Vector2 end = prev;
+    Vector2 tang{end.x - nearEnd.x, end.y - nearEnd.y};
+    float tl = std::sqrt(tang.x * tang.x + tang.y * tang.y);
+    if (tl < 0.001f) tang = Vector2{1.0f, 0.0f};
+    else tang = Vector2{tang.x / tl, tang.y / tl};
     Vector2 nrm{-tang.y, tang.x};
     float hl = std::max(26.0f, r * 1.10f), hw = std::max(17.0f, r * 0.62f);
     Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
@@ -615,23 +627,23 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         else DrawLineEx({0.0f, linePos - camY}, {(float)W, linePos - camY}, thick, guideCol);
     } else if (mg.kind == 2) {
         // In front of the player, just outside the body.
-        float dist = 0.9f * TILE;
+        float dist = 0.35f * TILE;
         float cx = mg.px, cy = mg.py;
         if (mg.dirX > 0) cx = mg.rightX + dist;
         else if (mg.dirX < 0) cx = mg.leftX - dist;
         else if (mg.dirY > 0) cy = mg.bottomY + dist;
         else if (mg.dirY < 0) cy = mg.topY - dist;
-        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.85f, mg.spinDir, 270.0f, 12.0f,
+        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.75f, mg.spinDir, 150.0f, 12.0f,
                                     Color{255, 235, 90, 110}, 0);
-        drawArcArrow(cx - camX, cy - camY, TILE * 0.85f, mg.spinDir, 270.0f, mg.locked ? 8.0f : 4.5f,
+        drawArcArrow(cx - camX, cy - camY, TILE * 0.75f, mg.spinDir, 150.0f, mg.locked ? 8.0f : 4.5f,
                      guideCol, mg.spinTurns);
     } else if (mg.kind == 3) {
         // Small arrow at the body corner.
-        float cx = (mg.cornerX > 0 ? mg.rightX : mg.leftX) + mg.cornerX * 0.75f * TILE;
-        float cy = (mg.cornerY > 0 ? mg.bottomY : mg.topY) + mg.cornerY * 0.75f * TILE;
-        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.55f, mg.spinDir, 270.0f, 10.0f,
+        float cx = (mg.cornerX > 0 ? mg.rightX : mg.leftX) + mg.cornerX * 0.30f * TILE;
+        float cy = (mg.cornerY > 0 ? mg.bottomY : mg.topY) + mg.cornerY * 0.30f * TILE;
+        if (mg.locked) drawArcArrow(cx - camX, cy - camY, TILE * 0.50f, mg.spinDir, 150.0f, 10.0f,
                                     Color{255, 235, 90, 110}, 0);
-        drawArcArrow(cx - camX, cy - camY, TILE * 0.55f, mg.spinDir, 270.0f, mg.locked ? 6.0f : 3.5f,
+        drawArcArrow(cx - camX, cy - camY, TILE * 0.50f, mg.spinDir, 150.0f, mg.locked ? 6.0f : 3.5f,
                      guideCol, mg.spinTurns);
     }
 }
