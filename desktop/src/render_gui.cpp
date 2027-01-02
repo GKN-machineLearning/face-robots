@@ -415,81 +415,27 @@ void GuiRenderer::drawFace(const Game& g, const AnimState& anim, const Robot& R,
     sprite(face, cx, cy, TILE, TILE * 1.5f, pose.faceAngle);
 }
 
-// Draw a spin arrow around the player's front corner (screen pixels). The arrow starts near the
-// middle of the front end with a small spiral, curves outwards (forwards and towards the corner)
-// and ends backwards beyond the corner with a big yellow arrowhead behind the corner. spinDir +1
-// is clockwise, -1 anticlockwise. turns == 2 draws two arrows (front corner and back corner).
-static void drawSpinArrow(float leftX, float rightX, float topY, float bottomY, int hx, int hy, int spinDir,
-                          int turns, float r0, float r1, float thick, Color col) {
-    if (spinDir == 0) spinDir = -1;
-    if (turns < 1) turns = 1;
-    if (turns > 3) turns = 3;
-    float ux = (float)hx, uy = (float)hy;       // forward
-    float rvx = -uy, rvy = ux;                  // right of forward (screen y down)
-    float vx = spinDir > 0 ? rvx : -rvx;        // side we turn towards
-    float vy = spinDir > 0 ? rvy : -rvy;
-    // Front edge midpoint and the distance to the back edge.
-    float frontC, midAcross, extentV;
-    if (hx != 0) {
-        frontC = hx > 0 ? rightX : leftX;
-        midAcross = (topY + bottomY) * 0.5f;
-        extentV = vy > 0 ? (bottomY - midAcross) : (midAcross - topY);
-    } else {
-        frontC = hy > 0 ? bottomY : topY;
-        midAcross = (leftX + rightX) * 0.5f;
-        extentV = vx > 0 ? (rightX - midAcross) : (midAcross - leftX);
-    }
-    float Wc = std::max(0.42f * TILE, extentV * 0.80f);
-    const float rad = 0.017453292519943295f;
-    const float th0 = -90.0f, th1 = 68.0f; // sweep around the corner; the head points outwards
-    const int segs = 44;
-    for (int ai = 0; ai < turns; ai++) {
-        // Both arrows sit near the front corner on the turn side; the second is a bit further back.
-        float along = (ai == 0) ? -0.10f * TILE : -(0.95f * TILE + 0.25f * TILE * (float)(ai - 2));
-        float fx = (hx != 0) ? frontC : midAcross;
-        float fy = (hx != 0) ? midAcross : frontC;
-        fx += ux * along;
-        fy += uy * along;
-        float cx = fx + vx * Wc, cy = fy + vy * Wc;
-        Vector2 prev{0.0f, 0.0f}, nearEnd{0.0f, 0.0f};
-        for (int i = 0; i <= segs; i++) {
-            float t = (float)i / segs;
-            float ang = (th0 + (th1 - th0) * t) * rad;
-            float rr = r0 + (r1 - r0) * std::pow(t, 1.35f); // small spiral start, grows outwards
-            float ca = std::cos(ang), sa = std::sin(ang);
-            Vector2 p{cx + (ca * ux + sa * vx) * rr, cy + (ca * uy + sa * vy) * rr};
-            if (i > 0) DrawLineEx(prev, p, thick * (0.50f + 0.75f * t), col);
-            if (i == segs - 1) nearEnd = p;
-            prev = p;
+// Draw a copy of the player turned by ang degrees (clockwise, screen y down) around its heart
+// center at (cx, cy), with a tint. Used for the slight spin preview and its ghost trail.
+void GuiRenderer::drawTurnedPlayer(const Robot& P, float cx, float cy, float ang, Color tint, int faceDir,
+                             float faceRot) const {
+    if (P.gridSize <= 0) return;
+    float rad = 0.017453292519943295f;
+    float ca = std::cos(ang * rad), sa = std::sin(ang * rad);
+    static const char* fdirs[4] = {"goodfaceLeft", "goodfaceUp", "goodfaceRight", "goodfaceDown"};
+    for (int y = 0; y < P.gridSize; y++) {
+        for (int x = 0; x < P.gridSize; x++) {
+            const Block* b = P.grid[x][y];
+            if (!b || b->destroyed) continue;
+            float dx = (float)(x - P.heartX) * TILE, dy = (float)(y - P.heartY) * TILE;
+            float gx = cx + dx * ca - dy * sa, gy = cy + dx * sa + dy * ca;
+            if (b->type == "heart") {
+                int f = (((faceDir >= 0 ? faceDir : P.facing) % 4) + 4) % 4;
+                sprite(fdirs[f], gx, gy, TILE, TILE * 1.5f, faceRot, tint);
+            } else {
+                sprite(blockSpriteId(b), gx, gy, TILE, TILE, pointRotation(b) + ang, tint);
+            }
         }
-        Vector2 end = prev;
-        Vector2 tang{end.x - nearEnd.x, end.y - nearEnd.y};
-        float tl = std::sqrt(tang.x * tang.x + tang.y * tang.y);
-        if (tl < 0.001f) tang = Vector2{-ux, -uy};
-        else tang = Vector2{tang.x / tl, tang.y / tl};
-        Vector2 nrm{-tang.y, tang.x};
-        float hl = std::max(22.0f, r1 * 0.95f), hw = std::max(14.0f, r1 * 0.55f);
-        Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
-        Vector2 b1{end.x + nrm.x * hw, end.y + nrm.y * hw};
-        Vector2 b2{end.x - nrm.x * hw, end.y - nrm.y * hw};
-        DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.9f,
-                   Color{15, 18, 22, 230});
-        DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.55f,
-                   Color{255, 235, 0, 255});
-        float o = 5.0f;
-        Vector2 tipO{end.x + tang.x * (hl + o), end.y + tang.y * (hl + o)};
-        Vector2 b1O{end.x + nrm.x * (hw + o), end.y + nrm.y * (hw + o)};
-        Vector2 b2O{end.x - nrm.x * (hw + o), end.y - nrm.y * (hw + o)};
-        Vector2 tipW{end.x + tang.x * (hl + o + 3.0f), end.y + tang.y * (hl + o + 3.0f)};
-        Vector2 b1W{end.x + nrm.x * (hw + o + 3.0f), end.y + nrm.y * (hw + o + 3.0f)};
-        Vector2 b2W{end.x - nrm.x * (hw + o + 3.0f), end.y - nrm.y * (hw + o + 3.0f)};
-        DrawTriangle(tipW, b1W, b2W, Color{255, 255, 230, 255});
-        DrawTriangle(tipW, b2W, b1W, Color{255, 255, 230, 255});
-        DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 255});
-        DrawTriangle(tipO, b2O, b1O, Color{15, 18, 22, 255});
-        Color headCol = Color{255, 235, 0, 255};
-        DrawTriangle(tip, b1, b2, headCol);
-        DrawTriangle(tip, b2, b1, headCol);
     }
 }
 
@@ -546,6 +492,18 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         return false;
     };
 
+    const Robot& P = g.player;
+    // Single-turn spin preview: the player turns slightly towards the spin and leaves a ghost trail.
+    // Double turns show an animated ghost instead (drawn with the mouse guide below).
+    bool spinHover = (anim.mouse.kind == 2 || anim.mouse.kind == 3) && !P.isEditing;
+    bool spinSingle = spinHover && anim.mouse.spinTurns <= 1;
+    float spinAng = spinSingle ? (float)(anim.mouse.spinDir ? anim.mouse.spinDir : -1) * 5.0f : 0.0f;
+    float phx = 0.0f, phy = 0.0f, pox = 0.0f, poy = 0.0f;
+    if (spinSingle) {
+        robotDrawOffset(g, anim, &P, pox, poy);
+        phx = (P.myX + P.heartX + 0.5f) * TILE - camX + pox;
+        phy = (P.myY + P.heartY + 0.5f) * TILE - camY + poy;
+    }
     // Arena blocks (landscape, player, enemy, flying arms).
     int cx0 = std::max(0, x0), cx1 = std::min(g.numPiecesX - 1, x1);
     int cy0 = std::max(0, y0), cy1 = std::min(g.numPiecesY - 1, y1);
@@ -558,6 +516,10 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
             bool visible = b->owner == &g.player || b->collectable;
             if (g.player.blindTimer > 0 && !visible) {
                 DrawRectangle((int)sx, (int)sy, (int)TILE, (int)TILE, Color{0, 0, 0, 150});
+                continue;
+            }
+            if (spinSingle && b->owner == &P) {
+                drawTurnedPlayer(P, phx, phy, spinAng, WHITE, -1, spinAng);
                 continue;
             }
             if (b->type == "heart") {
@@ -605,7 +567,6 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
     }
 
     // Edit mode: exit badge on the heart, hover highlight, ghost or crosses.
-    const Robot& P = g.player;
     if (P.isEditing) {
         float ox = 0.0f, oy = 0.0f;
         robotDrawOffset(g, anim, &P, ox, oy);
@@ -721,38 +682,31 @@ void GuiRenderer::drawWorld(const Game& g, const AnimState& anim, float camX, fl
         if (vert) DrawLineEx({linePos - camX, 0.0f}, {linePos - camX, (float)H}, thick, guideCol);
         else DrawLineEx({0.0f, linePos - camY}, {(float)W, linePos - camY}, thick, guideCol);
     } else if (mg.kind == 2 || mg.kind == 3) {
-        // Ghost of the whole player turned the way it will point after the spin. It is faint and
-        // off-colour, and a bit less faint when the spin is clicked.
-        {
-            int k = ((mg.spinDir * mg.spinTurns) % 4 + 4) % 4;
-            float ang = 90.0f * (float)k;
-            float ca = std::cos(ang * 0.017453292519943295f), sa = std::sin(ang * 0.017453292519943295f);
-            Color gt = mg.locked ? Color{120, 215, 255, 135} : Color{120, 215, 255, 70};
-            int kGrid = P.gridSize > 0 ? P.gridSize : 0;
-            for (int y = 0; y < kGrid; y++) {
-                for (int x = 0; x < kGrid; x++) {
-                    const Block* b = P.grid[x][y];
-                    if (!b) continue;
-                    float dx = (float)(x - P.heartX), dy = (float)(y - P.heartY);
-                    float rx = dx * ca - dy * sa, ry = dx * sa + dy * ca;
-                    float gx = mg.px + rx * TILE - camX, gy = mg.py + ry * TILE - camY;
-                    if (b->type == "heart") {
-                        int f = (((P.facing + mg.spinDir * mg.spinTurns) % 4) + 4) % 4;
-                        static const char* fdirs[4] = {"goodfaceLeft", "goodfaceUp", "goodfaceRight",
-                                                       "goodfaceDown"};
-                        sprite(fdirs[f], gx, gy, TILE, TILE * 1.5f, 0.0f, gt);
-                    } else {
-                        sprite(blockSpriteId(b), gx, gy, TILE, TILE, pointRotation(b) + ang, gt);
-                    }
-                }
+        int sdir = mg.spinDir ? mg.spinDir : -1;
+        float cx = mg.px - camX, cy = mg.py - camY;
+        if (mg.spinTurns >= 2) {
+            // Double turn: a ghost quickly spins all the way round and then locks in place.
+            float target = 90.0f * (float)mg.spinTurns;
+            float period = 1.15f, move = period * 0.62f;
+            float t = std::fmod((float)GetTime(), period);
+            float u = t < move ? t / move : 1.0f;
+            float e = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+            float ang = (float)sdir * target * e;
+            bool lockedNow = t >= move;
+            Color gt = lockedNow ? Color{120, 215, 255, 140} : Color{120, 215, 255, 95};
+            int faceDir = P.facing + sdir * mg.spinTurns;
+            drawTurnedPlayer(P, cx, cy, ang, gt, faceDir, ang - (float)sdir * target);
+        } else {
+            // Single turn: the player itself is slightly turned (drawn in the arena pass). Ghosts
+            // show a few degrees further on, each one fainter.
+            static const unsigned char alphas[4] = {95, 72, 52, 34};
+            for (int i = 0; i < 4; i++) {
+                float ang = (float)sdir * (5.0f + 7.0f * (float)(i + 1));
+                int a = alphas[i];
+                if (mg.locked) a = std::min(170, a * 3 / 2);
+                drawTurnedPlayer(P, cx, cy, ang, Color{120, 215, 255, (unsigned char)a}, -1, ang);
             }
         }
-        float lx = mg.leftX - camX, rx = mg.rightX - camX, ty = mg.topY - camY, by = mg.bottomY - camY;
-        float r0 = 0.13f * TILE, r1 = (mg.kind == 2 ? 0.95f : 0.82f) * TILE;
-        if (mg.locked) drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0 * 1.20f,
-                                     r1 * 1.15f, 11.0f, Color{255, 235, 90, 110});
-        drawSpinArrow(lx, rx, ty, by, mg.dirX, mg.dirY, mg.spinDir, mg.spinTurns, r0, r1,
-                      mg.locked ? 7.5f : 4.5f, guideCol);
     }
 }
 

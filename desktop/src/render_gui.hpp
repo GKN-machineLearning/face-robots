@@ -130,6 +130,8 @@ private:
     void drawCell(const Block* b, float sx, float sy, float extraRotation = 0.0f, float scale = 1.0f,
                   bool flipX = false, bool flipY = false, float squashX = 1.0f, float squashY = 1.0f) const;
     void drawFace(const Game& g, const AnimState& anim, const Robot& R, float camX, float camY) const;
+    void drawTurnedPlayer(const Robot& P, float cx, float cy, float ang, Color tint, int faceDir,
+                          float faceRot) const;
     void drawHud(const Game& g, int screenW, int screenH) const;
 
     // Draw texture "id" centered at (cx, cy), scaled to w x h pixels, rotated clockwise by rotation degrees.
