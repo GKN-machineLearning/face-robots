@@ -434,22 +434,37 @@ static void drawArcArrow(float cx, float cy, float r, int spinDir, float sweepDe
         if (i > 0) DrawLineEx(prev, p, thick * (0.55f + 0.70f * t), col);
         prev = p;
     }
-    // Arrowhead at the end of the arc, pointing along the tangent.
+    // Big bright yellow arrowhead at the end of the arc, pointing along the tangent.
     float ae = endDeg * rad;
     float ar = r * 0.90f;
     Vector2 end{cx + std::cos(ae) * ar, cy + std::sin(ae) * ar};
     Vector2 tang{(float)spinDir * -std::sin(ae), (float)spinDir * std::cos(ae)};
     Vector2 nrm{-tang.y, tang.x};
-    float hl = std::max(15.0f, thick * 3.8f), hw = std::max(9.0f, thick * 2.5f);
+    float hl = std::max(26.0f, r * 1.10f), hw = std::max(17.0f, r * 0.62f);
     Vector2 tip{end.x + tang.x * hl, end.y + tang.y * hl};
-    // Dark outline under the head, so the direction is easy to see.
     Vector2 b1{end.x + nrm.x * hw, end.y + nrm.y * hw};
     Vector2 b2{end.x - nrm.x * hw, end.y - nrm.y * hw};
-    Vector2 tipO{end.x + tang.x * (hl + 3.0f), end.y + tang.y * (hl + 3.0f)};
-    Vector2 b1O{end.x + nrm.x * (hw + 3.0f), end.y + nrm.y * (hw + 3.0f)};
-    Vector2 b2O{end.x - nrm.x * (hw + 3.0f), end.y - nrm.y * (hw + 3.0f)};
-    DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 220});
-    DrawTriangle(tip, b1, b2, col);
+    // Thick neck that joins the arc to the head.
+    DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.9f,
+               Color{15, 18, 22, 230});
+    DrawLineEx(end, Vector2{end.x + tang.x * hl * 0.35f, end.y + tang.y * hl * 0.35f}, hw * 0.55f,
+               Color{255, 235, 0, 255});
+    // White outer edge and dark inner outline make the head stand out on any background.
+    float o = 5.0f;
+    Vector2 tipO{end.x + tang.x * (hl + o), end.y + tang.y * (hl + o)};
+    Vector2 b1O{end.x + nrm.x * (hw + o), end.y + nrm.y * (hw + o)};
+    Vector2 b2O{end.x - nrm.x * (hw + o), end.y - nrm.y * (hw + o)};
+    Vector2 tipW{end.x + tang.x * (hl + o + 3.0f), end.y + tang.y * (hl + o + 3.0f)};
+    Vector2 b1W{end.x + nrm.x * (hw + o + 3.0f), end.y + nrm.y * (hw + o + 3.0f)};
+    Vector2 b2W{end.x - nrm.x * (hw + o + 3.0f), end.y - nrm.y * (hw + o + 3.0f)};
+    // Draw both windings, so the head shows with or without face culling.
+    DrawTriangle(tipW, b1W, b2W, Color{255, 255, 230, 255});
+    DrawTriangle(tipW, b2W, b1W, Color{255, 255, 230, 255});
+    DrawTriangle(tipO, b1O, b2O, Color{15, 18, 22, 255});
+    DrawTriangle(tipO, b2O, b1O, Color{15, 18, 22, 255});
+    Color headCol = Color{255, 235, 0, 255};
+    DrawTriangle(tip, b1, b2, headCol);
+    DrawTriangle(tip, b2, b1, headCol);
     if (turns > 1) {
         const char* txt = turns >= 3 ? "x3" : "x2";
         float tw = MeasureTextEx(GetFontDefault(), txt, 18.0f, 1.0f).x;
